@@ -2,6 +2,9 @@ name: Build IPA
 
 on:
   push:
+    paths-ignore:
+      - 'Forma/**'
+      - '.github/workflows/build-forma.yml'
   workflow_dispatch:
 
 jobs:

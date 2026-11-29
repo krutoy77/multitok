@@ -1,0 +1,1048 @@
+import Charts
+import SwiftUI
+
+struct SessionRef: Identifiable, Hashable {
+    let id: UUID
+}
+
+// MARK: - Головний екран тренувань
+
+struct WorkoutHomeView: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var router: AppRouter
+    @State var presented: SessionRef? = nil
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let active = store.activeSession {
+                    Section("Тренування триває") {
+                        Button {
+                            presented = SessionRef(id: active.id)
+                        } label: {
+                            Label("Продовжити: \(active.title)", systemImage: "play.circle.fill")
+                                .font(.headline)
+                        }
+                    }
+                }
+                programSection
+                Section {
+                    Button {
+                        let session = store.startSession(day: nil)
+                        presented = SessionRef(id: session.id)
+                    } label: {
+                        Label("Вільне тренування", systemImage: "plus.circle")
+                    }
+                    .disabled(store.activeSession != nil)
+                    Button {
+                        router.ask("Подивись на мою програму та останні тренування. Що варто змінити, щоб прогресувати? Якщо потрібні зміни — запропонуй оновлену програму.")
+                    } label: {
+                        Label("Порада від помічника щодо програми", systemImage: "sparkles")
+                    }
+                }
+                historySection
+                Section("Інше") {
+                    NavigationLink { ProgramsListView() } label: { Label("Мої програми", systemImage: "list.bullet.rectangle") }
+                    NavigationLink { ExerciseLibraryView() } label: { Label("Бібліотека вправ і тренажерів", systemImage: "dumbbell") }
+                    NavigationLink { TipsView() } label: { Label("Базові поради з тренувань", systemImage: "lightbulb") }
+                }
+            }
+            .navigationTitle("Тренування")
+            .fullScreenCover(item: $presented) { ref in
+                if let session = store.session(ref.id) {
+                    WorkoutEditorView(session: session)
+                        .environmentObject(store)
+                        .environmentObject(router)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var programSection: some View {
+        if let program = store.activeProgram {
+            Section {
+                ForEach(program.days) { day in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(day.name).font(.headline)
+                            Text(day.exercises.map { store.exerciseName($0.exerciseId) }.joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        Button("Почати") {
+                            let session = store.startSession(day: day)
+                            presented = SessionRef(id: session.id)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.activeSession != nil)
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: {
+                Text("Програма: \(program.name)")
+            } footer: {
+                if !program.notes.isEmpty { Text(program.notes) }
+            }
+        } else {
+            Section("Програма тренувань") {
+                Text("Ще немає програми. Виберіть шаблон, складіть свою або попросіть помічника.")
+                    .foregroundStyle(.secondary)
+                NavigationLink { ProgramTemplatesView() } label: {
+                    Label("Вибрати шаблон", systemImage: "square.grid.2x2")
+                }
+                NavigationLink {
+                    ProgramEditorView(program: WorkoutProgram(name: "Моя програма", days: [ProgramDay(name: "День 1", exercises: [])]), isNew: true)
+                } label: {
+                    Label("Скласти свою", systemImage: "square.and.pencil")
+                }
+                Button {
+                    router.ask("Склади мені програму тренувань у залі під мою ціль і профіль. Спершу уточни, якщо чогось не вистачає: скільки днів на тиждень, досвід, травми, обладнання.")
+                } label: {
+                    Label("Попросити помічника скласти", systemImage: "sparkles")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var historySection: some View {
+        let sessions = store.finishedSessions
+        Section("Історія") {
+            if sessions.isEmpty {
+                Text("Тут з'являться завершені тренування.").foregroundStyle(.secondary)
+            }
+            ForEach(Array(sessions.prefix(10))) { session in
+                NavigationLink { SessionDetailView(sessionId: session.id) } label: { SessionRow(session: session) }
+            }
+            if sessions.count > 10 {
+                NavigationLink("Уся історія (\(sessions.count))") { HistoryListView() }
+            }
+        }
+    }
+}
+
+struct SessionRow: View {
+    @EnvironmentObject var store: AppStore
+    let session: WorkoutSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(session.title).font(.headline)
+                Spacer()
+                Text(DayKey.pretty(session.day)).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(session.exercises.map { store.exerciseName($0.exerciseId) }.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            HStack(spacing: 12) {
+                if let duration = session.duration {
+                    Label(Fmt.duration(duration), systemImage: "clock")
+                }
+                Label("\(Fmt.int(session.volume)) кг тоннаж", systemImage: "scalemass")
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Тренування (активне або редагування минулого)
+
+struct WorkoutEditorView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    @State var session: WorkoutSession
+    @State var showPicker = false
+    @State var showFinish = false
+    @State var restEnd: Date? = nil
+    @State var infoExercise: Exercise? = nil
+    let isActive: Bool
+
+    init(session: WorkoutSession) {
+        _session = State(initialValue: session)
+        isActive = session.finishedAt == nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if isActive {
+                    Section {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            Label("Триває \(Fmt.duration(context.date.timeIntervalSince(session.startedAt)))", systemImage: "stopwatch")
+                                .foregroundStyle(.secondary)
+                        }
+                        TextField("Назва тренування", text: $session.title)
+                    }
+                } else {
+                    Section {
+                        TextField("Назва тренування", text: $session.title)
+                        DatePicker("Дата", selection: $session.startedAt, displayedComponents: .date)
+                    }
+                }
+                ForEach($session.exercises) { $exercise in
+                    ExerciseSessionSection(
+                        exercise: $exercise,
+                        info: store.exercise(exercise.exerciseId),
+                        hint: store.progressionAdvice(exerciseId: exercise.exerciseId, repsMin: exercise.repsMin,
+                                                      repsMax: exercise.repsMax, excluding: session.id),
+                        onSetDone: { rest in
+                            if isActive { restEnd = Date().addingTimeInterval(TimeInterval(rest)) }
+                        },
+                        onInfo: { infoExercise = store.exercise(exercise.exerciseId) },
+                        onRemove: {
+                            hideKeyboard()
+                            let id = exercise.id
+                            session.exercises.removeAll { $0.id == id }
+                        }
+                    )
+                }
+                Section {
+                    Button {
+                        showPicker = true
+                    } label: {
+                        Label("Додати вправу", systemImage: "plus")
+                    }
+                }
+                if !isActive {
+                    Section {
+                        Button("Видалити тренування", role: .destructive) {
+                            store.deleteSession(id: session.id)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if let end = restEnd {
+                    RestBanner(end: end) { restEnd = nil }
+                }
+            }
+            .navigationTitle(isActive ? "Тренування" : "Редагування")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isActive ? "Згорнути" : "Скасувати") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isActive {
+                        Button("Завершити") { showFinish = true }.bold()
+                    } else {
+                        Button("Зберегти") {
+                            session.day = DayKey.key(session.startedAt)
+                            store.updateSession(session)
+                            dismiss()
+                        }
+                        .bold()
+                    }
+                }
+            }
+            .keyboardDoneButton()
+            .onChange(of: session) { _, newValue in
+                if isActive { store.updateSession(newValue) }
+            }
+            .confirmationDialog("Завершити тренування?", isPresented: $showFinish, titleVisibility: .visible) {
+                Button("Зберегти лише відмічені ✓") { finish(onlyDone: true) }
+                Button("Зарахувати всі заповнені підходи") { finish(onlyDone: false) }
+                Button("Видалити це тренування", role: .destructive) {
+                    store.cancelSession(id: session.id)
+                    dismiss()
+                }
+                Button("Продовжити тренування", role: .cancel) {}
+            }
+            .sheet(isPresented: $showPicker) {
+                ExercisePickerView { picked in
+                    session.exercises.append(store.makeSessionExercise(exerciseId: picked.id, sets: 3, repsMin: 8, repsMax: 12, restSec: 90))
+                }
+                .environmentObject(store)
+            }
+            .sheet(item: $infoExercise) { exercise in
+                ExerciseInfoSheet(exercise: exercise)
+                    .environmentObject(store)
+            }
+        }
+    }
+
+    private func finish(onlyDone: Bool) {
+        hideKeyboard()
+        store.finishSession(session, onlyDone: onlyDone)
+        dismiss()
+    }
+}
+
+struct ExerciseSessionSection: View {
+    @Binding var exercise: SessionExercise
+    let info: Exercise
+    let hint: String?
+    var onSetDone: (Int) -> Void
+    var onInfo: () -> Void
+    var onRemove: () -> Void
+
+    private var planText: String {
+        let reps = exercise.repsMin == exercise.repsMax ? "\(exercise.repsMin)" : "\(exercise.repsMin)–\(exercise.repsMax)"
+        return "План: \(exercise.sets.count) × \(reps) повт., відпочинок \(exercise.restSec) с"
+    }
+
+    var body: some View {
+        Section {
+            if exercise.repsMax > 0 {
+                Text(planText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !exercise.note.isEmpty {
+                Text(exercise.note).font(.caption).foregroundStyle(.secondary)
+            }
+            if let hint {
+                Label(hint, systemImage: "arrow.up.right.circle")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+            }
+            HStack {
+                Text("#").frame(width: 28, alignment: .leading)
+                Text("Вага, кг").frame(maxWidth: .infinity)
+                Text("Повтори").frame(maxWidth: .infinity)
+                Text("✓").frame(width: 40)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            ForEach($exercise.sets) { $set in
+                SetRow(number: (exercise.sets.firstIndex(where: { $0.id == set.id }) ?? 0) + 1, set: $set) {
+                    onSetDone(exercise.restSec)
+                }
+            }
+            HStack {
+                Button {
+                    let last = exercise.sets.last
+                    exercise.sets.append(SetEntry(weight: last?.weight ?? 0, reps: last?.reps ?? max(exercise.repsMin, 1)))
+                } label: {
+                    Label("Підхід", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                Spacer()
+                if exercise.sets.count > 1 {
+                    Button(role: .destructive) {
+                        hideKeyboard()
+                        exercise.sets.removeLast()
+                    } label: {
+                        Label("Прибрати", systemImage: "minus")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            .font(.subheadline)
+        } header: {
+            HStack {
+                Text(info.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Menu {
+                    Button("Техніка виконання", systemImage: "info.circle", action: onInfo)
+                    Button("Видалити вправу", systemImage: "trash", role: .destructive, action: onRemove)
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3)
+                }
+            }
+            .textCase(nil)
+        }
+    }
+}
+
+struct SetRow: View {
+    let number: Int
+    @Binding var set: SetEntry
+    var onDone: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("\(number)")
+                .frame(width: 28, alignment: .leading)
+                .foregroundStyle(.secondary)
+            DecimalField(placeholder: "0", value: $set.weight)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 6)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity)
+            IntField(placeholder: "0", value: $set.reps)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 6)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity)
+            Button {
+                set.done.toggle()
+                if set.done {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onDone()
+                }
+            } label: {
+                Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(set.done ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .frame(width: 40)
+        }
+        .listRowBackground(set.done ? Color.green.opacity(0.1) : nil)
+    }
+}
+
+struct RestBanner: View {
+    let end: Date
+    var onClose: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remaining = max(0, Int(end.timeIntervalSince(context.date).rounded(.up)))
+            HStack(spacing: 10) {
+                Image(systemName: remaining > 0 ? "timer" : "bell.fill")
+                Text(remaining > 0 ? "Відпочинок \(remaining / 60):\(String(format: "%02d", remaining % 60))" : "Відпочинок завершено — наступний підхід!")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                Spacer()
+                Button(remaining > 0 ? "Пропустити" : "OK", action: onClose)
+                    .font(.subheadline)
+            }
+            .padding(12)
+            .background(remaining > 0 ? Color.blue.opacity(0.15) : Color.green.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+            .background(.bar, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+            .padding(.top, 4)
+        }
+    }
+}
+
+// MARK: - Вибір і створення вправ
+
+struct ExercisePickerView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    var onPick: (Exercise) -> Void
+    @State var query = ""
+    @State var showNew = false
+    @State var created: Exercise? = nil
+
+    var body: some View {
+        NavigationStack {
+            ExerciseListContent(query: query) { exercise in
+                Button {
+                    onPick(exercise)
+                    dismiss()
+                } label: {
+                    ExerciseRow(exercise: exercise)
+                }
+            } header: {
+                Section {
+                    Button {
+                        showNew = true
+                    } label: {
+                        Label("Створити свою вправу", systemImage: "plus")
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "Пошук вправи")
+            .navigationTitle("Вибір вправи")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрити") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showNew, onDismiss: {
+                if let created {
+                    onPick(created)
+                    dismiss()
+                }
+            }) {
+                NewExerciseView { exercise in created = exercise }
+                    .environmentObject(store)
+            }
+        }
+    }
+}
+
+/// Список вправ, згрупований за м'язами, з пошуком.
+struct ExerciseListContent<Row: View, Header: View>: View {
+    @EnvironmentObject var store: AppStore
+    let query: String
+    @ViewBuilder var row: (Exercise) -> Row
+    @ViewBuilder var header: () -> Header
+
+    private var filtered: [Exercise] {
+        let q = query.lowercased().trimmed
+        guard !q.isEmpty else { return store.allExercises }
+        return store.allExercises.filter { $0.name.lowercased().contains(q) || $0.equipment.title.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        List {
+            header()
+            ForEach(MuscleGroup.allCases) { group in
+                let items = filtered.filter { $0.muscle == group }
+                if !items.isEmpty {
+                    Section(group.title) {
+                        ForEach(items) { exercise in
+                            row(exercise)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ExerciseRow: View {
+    let exercise: Exercise
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(exercise.name).foregroundStyle(.primary)
+            Text(exercise.equipment.title + (exercise.isCustom ? " · своя" : ""))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct NewExerciseView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    var onSaved: (Exercise) -> Void
+    @State var name = ""
+    @State var muscle: MuscleGroup = .chest
+    @State var equipment: Equipment = .machine
+    @State var tip = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Назва (напр. «Жим у тренажері Хаммер»)", text: $name)
+                    Picker("М'язи", selection: $muscle) {
+                        ForEach(MuscleGroup.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Обладнання", selection: $equipment) {
+                        ForEach(Equipment.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                Section("Нотатка (налаштування тренажера, техніка)") {
+                    TextField("Напр.: сидіння на 4, спинка на 2", text: $tip, axis: .vertical)
+                }
+            }
+            .navigationTitle("Нова вправа")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Скасувати") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Зберегти") {
+                        let exercise = store.addCustomExercise(name: name, muscle: muscle, equipment: equipment, tip: tip)
+                        onSaved(exercise)
+                        dismiss()
+                    }
+                    .disabled(name.trimmed.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Бібліотека вправ і прогрес по вправі
+
+struct ExerciseLibraryView: View {
+    @EnvironmentObject var store: AppStore
+    @State var query = ""
+    @State var showNew = false
+
+    var body: some View {
+        ExerciseListContent(query: query) { exercise in
+            NavigationLink {
+                ExerciseDetailView(exercise: exercise)
+            } label: {
+                ExerciseRow(exercise: exercise)
+            }
+        } header: {
+            Section {
+                Button {
+                    showNew = true
+                } label: {
+                    Label("Додати свою вправу або тренажер", systemImage: "plus")
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Пошук вправи")
+        .navigationTitle("Вправи")
+        .sheet(isPresented: $showNew) {
+            NewExerciseView { _ in }
+                .environmentObject(store)
+        }
+    }
+}
+
+struct ExerciseDetailView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    let exercise: Exercise
+    @State var aiText: String? = nil
+    @State var loading = false
+    @State var errorText: String? = nil
+
+    var body: some View {
+        let history = store.history(of: exercise.id)
+        List {
+            Section {
+                LabeledContent("М'язи", value: exercise.muscle.title)
+                LabeledContent("Обладнання", value: exercise.equipment.title)
+            }
+            if !exercise.tip.isEmpty {
+                Section(exercise.isCustom ? "Нотатка" : "Коротко про техніку") {
+                    Text(exercise.tip)
+                }
+            }
+            Section("Детальне пояснення (ШІ)") {
+                if let aiText {
+                    Text(markdown(aiText)).textSelection(.enabled)
+                } else if loading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Готую пояснення…").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button {
+                        Task { await explain() }
+                    } label: {
+                        Label("Пояснити техніку й типові помилки", systemImage: "sparkles")
+                    }
+                }
+                if let errorText {
+                    Text(errorText).font(.footnote).foregroundStyle(.red)
+                }
+            }
+            if !history.isEmpty {
+                Section("Прогрес") {
+                    ExerciseProgressChart(points: history)
+                        .frame(height: 190)
+                        .padding(.vertical, 6)
+                }
+                Section("Історія") {
+                    ForEach(history.reversed()) { point in
+                        HStack {
+                            Text(DayKey.short(date: point.date))
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(point.bestSet).monospacedDigit()
+                                if point.e1rm > 0 {
+                                    Text("1ПМ ≈ \(Fmt.one(point.e1rm)) кг · тоннаж \(Fmt.int(point.volume)) кг")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if exercise.isCustom {
+                Section {
+                    Button("Видалити вправу", role: .destructive) {
+                        store.deleteCustomExercise(id: exercise.id)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(exercise.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func explain() async {
+        loading = true
+        errorText = nil
+        defer { loading = false }
+        do {
+            aiText = try await Claude.ask("Поясни техніку вправи «\(exercise.name)» (\(exercise.equipment.title.lowercased())): вихідне положення, виконання, дихання, типові помилки, як підібрати робочу вагу і на що зважати для безпеки. Коротко, по пунктах.")
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}
+
+struct ExerciseInfoSheet: View {
+    @Environment(\.dismiss) var dismiss
+    let exercise: Exercise
+
+    var body: some View {
+        NavigationStack {
+            ExerciseDetailView(exercise: exercise)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Готово") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+struct ExerciseProgressChart: View {
+    let points: [ExercisePoint]
+
+    private var useReps: Bool { points.allSatisfy { $0.topWeight == 0 } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(useReps ? "Максимум повторів" : "Розрахунковий 1ПМ, кг")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Chart(points) { point in
+                LineMark(x: .value("Дата", point.date), y: .value("Значення", useReps ? Double(point.maxReps) : point.e1rm))
+                    .interpolationMethod(.catmullRom)
+                PointMark(x: .value("Дата", point.date), y: .value("Значення", useReps ? Double(point.maxReps) : point.e1rm))
+            }
+            .chartYScale(domain: .automatic(includesZero: false))
+        }
+    }
+}
+
+// MARK: - Програми
+
+struct ProgramsListView: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.data.programs) { program in
+                    NavigationLink {
+                        ProgramEditorView(program: program, isNew: false)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(program.name)
+                                Text("\(program.days.count) дн. · \(program.exerciseCount) вправ")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if program.id == store.activeProgram?.id {
+                                Text("Активна").font(.caption.bold()).foregroundStyle(.green)
+                            }
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button("Активна") { store.setActiveProgram(program.id) }
+                            .tint(.green)
+                    }
+                }
+                .onDelete { offsets in
+                    let ids = offsets.map { store.data.programs[$0].id }
+                    ids.forEach { store.deleteProgram(id: $0) }
+                }
+            } footer: {
+                if !store.data.programs.isEmpty {
+                    Text("Свайп праворуч — зробити активною, ліворуч — видалити.")
+                }
+            }
+            Section {
+                NavigationLink {
+                    ProgramEditorView(program: WorkoutProgram(name: "Нова програма", days: [ProgramDay(name: "День 1", exercises: [])]), isNew: true)
+                } label: {
+                    Label("Нова програма", systemImage: "plus")
+                }
+                NavigationLink {
+                    ProgramTemplatesView()
+                } label: {
+                    Label("Шаблони програм", systemImage: "square.grid.2x2")
+                }
+            }
+        }
+        .navigationTitle("Програми")
+    }
+}
+
+struct ProgramTemplatesView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        List {
+            ForEach(ExerciseLibrary.templates) { template in
+                Section {
+                    Text(template.notes).font(.footnote).foregroundStyle(.secondary)
+                    ForEach(template.days) { day in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(day.name).font(.subheadline.bold())
+                            Text(day.exercises.map { "\(store.exerciseName($0.exerciseId)) \($0.sets)×\($0.repsText)" }.joined(separator: "\n"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Button {
+                        let copy = template.cloned()
+                        store.saveProgram(copy)
+                        store.setActiveProgram(copy.id)
+                        dismiss()
+                    } label: {
+                        Label("Додати й зробити активною", systemImage: "checkmark.circle")
+                    }
+                } header: {
+                    Text(template.name).font(.headline).textCase(nil)
+                }
+            }
+        }
+        .navigationTitle("Шаблони")
+    }
+}
+
+struct ProgramEditorView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    @State var program: WorkoutProgram
+    let isNew: Bool
+    @State var pickerFor: SessionRef? = nil
+
+    init(program: WorkoutProgram, isNew: Bool) {
+        _program = State(initialValue: program)
+        self.isNew = isNew
+    }
+
+    var body: some View {
+        List {
+            Section("Програма") {
+                TextField("Назва програми", text: $program.name)
+                TextField("Нотатки (як чергувати дні, прогресія)", text: $program.notes, axis: .vertical)
+            }
+            ForEach($program.days) { $day in
+                Section {
+                    TextField("Назва дня", text: $day.name)
+                        .font(.headline)
+                    ForEach($day.exercises) { $planned in
+                        NavigationLink {
+                            PlannedExerciseEditor(planned: $planned, name: store.exerciseName(planned.exerciseId))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(store.exerciseName(planned.exerciseId))
+                                Text("\(planned.sets) × \(planned.repsText) · відпочинок \(planned.restSec) с")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        $day.wrappedValue.exercises.remove(atOffsets: offsets)
+                    }
+                    .onMove { source, destination in
+                        $day.wrappedValue.exercises.move(fromOffsets: source, toOffset: destination)
+                    }
+                    Button {
+                        pickerFor = SessionRef(id: day.id)
+                    } label: {
+                        Label("Додати вправу", systemImage: "plus")
+                    }
+                    Button(role: .destructive) {
+                        let id = day.id
+                        program.days.removeAll { $0.id == id }
+                    } label: {
+                        Label("Видалити день", systemImage: "trash")
+                    }
+                }
+            }
+            Section {
+                Button {
+                    program.days.append(ProgramDay(name: "День \(program.days.count + 1)", exercises: []))
+                } label: {
+                    Label("Додати тренувальний день", systemImage: "calendar.badge.plus")
+                }
+            }
+            if !isNew {
+                Section {
+                    Button("Зробити активною") { store.setActiveProgram(program.id) }
+                    Button("Видалити програму", role: .destructive) {
+                        store.deleteProgram(id: program.id)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(isNew ? "Нова програма" : "Редагування")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                EditButton()
+                Button("Зберегти") {
+                    store.saveProgram(program)
+                    dismiss()
+                }
+                .bold()
+                .disabled(program.name.trimmed.isEmpty)
+            }
+        }
+        .sheet(item: $pickerFor) { ref in
+            ExercisePickerView { picked in
+                if let index = program.days.firstIndex(where: { $0.id == ref.id }) {
+                    program.days[index].exercises.append(
+                        PlannedExercise(exerciseId: picked.id, sets: 3, repsMin: 8, repsMax: 12, restSec: 90)
+                    )
+                }
+            }
+            .environmentObject(store)
+        }
+    }
+}
+
+struct PlannedExerciseEditor: View {
+    @Binding var planned: PlannedExercise
+    let name: String
+
+    var body: some View {
+        Form {
+            Section {
+                Text(name).font(.headline)
+            }
+            Section("План") {
+                Stepper("Підходів: \(planned.sets)", value: $planned.sets, in: 1...10)
+                Stepper("Повторів від: \(planned.repsMin)", value: $planned.repsMin, in: 1...100)
+                Stepper("Повторів до: \(planned.repsMax)", value: $planned.repsMax, in: 1...100)
+                Stepper("Відпочинок: \(planned.restSec) с", value: $planned.restSec, in: 15...600, step: 15)
+            }
+            Section("Нотатка") {
+                TextField("Напр.: темп 3-1-1, сидіння на 4", text: $planned.note, axis: .vertical)
+            }
+        }
+        .navigationTitle("Вправа в програмі")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: planned.repsMin) { _, newValue in
+            if planned.repsMax < newValue { planned.repsMax = newValue }
+        }
+        .onChange(of: planned.repsMax) { _, newValue in
+            if planned.repsMin > newValue { planned.repsMin = newValue }
+        }
+    }
+}
+
+// MARK: - Історія
+
+struct SessionDetailView: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var router: AppRouter
+    let sessionId: UUID
+    @State var editing: SessionRef? = nil
+
+    var body: some View {
+        Group {
+            if let session = store.session(sessionId) {
+                List {
+                    Section {
+                        LabeledContent("Дата", value: DayKey.pretty(session.day))
+                        if let duration = session.duration {
+                            LabeledContent("Тривалість", value: Fmt.duration(duration))
+                        }
+                        LabeledContent("Тоннаж", value: "\(Fmt.int(session.volume)) кг")
+                    }
+                    ForEach(session.exercises) { exercise in
+                        Section(store.exerciseName(exercise.exerciseId)) {
+                            ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, set in
+                                HStack {
+                                    Text("\(index + 1)").foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text("\(Fmt.one(set.weight)) кг × \(set.reps)").monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+                    Section {
+                        Button {
+                            router.ask("Проаналізуй моє тренування «\(session.title)» від \(session.day). Що вийшло добре, що покращити наступного разу?")
+                        } label: {
+                            Label("Обговорити з помічником", systemImage: "sparkles")
+                        }
+                    }
+                }
+                .navigationTitle(session.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    Button("Змінити") { editing = SessionRef(id: session.id) }
+                }
+            } else {
+                ContentUnavailableView("Тренування видалено", systemImage: "trash")
+            }
+        }
+        .sheet(item: $editing) { ref in
+            if let session = store.session(ref.id) {
+                WorkoutEditorView(session: session)
+                    .environmentObject(store)
+                    .environmentObject(router)
+            }
+        }
+    }
+}
+
+struct HistoryListView: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        List {
+            ForEach(store.finishedSessions) { session in
+                NavigationLink {
+                    SessionDetailView(sessionId: session.id)
+                } label: {
+                    SessionRow(session: session)
+                }
+            }
+            .onDelete { offsets in
+                let ids = offsets.map { store.finishedSessions[$0].id }
+                ids.forEach { store.deleteSession(id: $0) }
+            }
+        }
+        .navigationTitle("Історія")
+    }
+}
+
+// MARK: - Поради
+
+struct TipsView: View {
+    struct Tip: Identifiable {
+        let icon: String
+        let title: String
+        let text: String
+        var id: String { title }
+    }
+
+    let tips: [Tip] = [
+        Tip(icon: "arrow.up.right", title: "Прогресивне навантаження",
+            text: "М'язи ростуть, коли навантаження поступово зростає. Тримай діапазон повторів (напр. 8–12): коли в усіх підходах виходить верхня межа з правильною технікою — додай 2,5–5 кг і почни знову з нижньої межі. Застосунок підказує це під кожною вправою."),
+        Tip(icon: "flame", title: "Розминка",
+            text: "5–10 хв легкого кардіо, потім 1–3 розминкові підходи першої вправи з 40–70% робочої ваги. Так зменшується ризик травм і зростає сила в робочих підходах."),
+        Tip(icon: "figure.strengthtraining.traditional", title: "Техніка важливіша за вагу",
+            text: "Повна контрольована амплітуда, без ривків. Якщо техніка «пливе» — вага завелика. Опускання (негативна фаза) 2–3 секунди."),
+        Tip(icon: "gauge.medium", title: "Наскільки важко має бути",
+            text: "Робочі підходи закінчуй, коли в запасі лишається 1–3 повтори (RIR 1–3). Тренуватися до відмови в кожному підході не обов'язково."),
+        Tip(icon: "calendar", title: "Частота й обсяг",
+            text: "Кожну групу м'язів тренуй 2 рази на тиждень, приблизно 10–20 робочих підходів на групу за тиждень. Новачкам вистачить меншого."),
+        Tip(icon: "fork.knife", title: "Харчування",
+            text: "Білок 1,6–2,2 г на кг ваги щодня. Для схуднення — помірний дефіцит 10–20% (≈0,5–1% ваги на тиждень), для набору — профіцит 5–10%."),
+        Tip(icon: "bed.double", title: "Відновлення",
+            text: "Сон 7–9 годин — головний «спортпіт». Між тренуваннями однієї групи м'язів — 48–72 години."),
+        Tip(icon: "cross.case", title: "Безпека",
+            text: "Гострий біль у суглобах чи спині — привід зупинитися. При травмах і хронічних захворюваннях порадься з лікарем або фізичним терапевтом.")
+    ]
+
+    var body: some View {
+        List {
+            ForEach(tips) { tip in
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(tip.title, systemImage: tip.icon).font(.headline)
+                        Text(tip.text).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .navigationTitle("Поради")
+    }
+}

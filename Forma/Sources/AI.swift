@@ -1,0 +1,474 @@
+import Foundation
+
+// MARK: - Налаштування моделі
+
+enum AIModel: String, CaseIterable, Identifiable {
+    case opus = "claude-opus-5-5"
+    case sonnet = "claude-sonnet-5-5"
+    case haiku = "claude-haiku-5-5"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .opus: return "Claude Opus 5.5 — найточніша"
+        case .sonnet: return "Claude Sonnet 5.5 — швидша й дешевша"
+        case .haiku: return "Claude Haiku 5.5 — найдешевша"
+        }
+    }
+
+    /// Серверний «запасний» маршрут на випадок відмови фільтрів безпеки (для Haiku його немає).
+    var usesServerFallback: Bool { self != .haiku }
+
+    static let storageKey = "aiModel"
+    static var current: AIModel {
+        AIModel(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .opus
+    }
+}
+
+struct AIError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+// MARK: - Структури відповідей ШІ
+
+/// Продукт, оцінений ШІ: вага порції + харчова цінність на 100 г.
+struct AIFoodItem: Codable, Hashable {
+    var name: String
+    var grams: Double
+    var kcalPer100g: Double
+    var proteinPer100g: Double
+    var fatPer100g: Double
+    var carbsPer100g: Double
+
+    var per100: Nutrients {
+        Nutrients(kcal: kcalPer100g, protein: proteinPer100g, fat: fatPer100g, carbs: carbsPer100g)
+    }
+}
+
+struct FoodAnalysis: Codable {
+    var dishName: String
+    var items: [AIFoodItem]
+    var confidence: String
+    var notes: String
+
+    var confidenceTitle: String {
+        switch confidence {
+        case "high": return "висока точність"
+        case "medium": return "середня точність"
+        default: return "низька точність"
+        }
+    }
+}
+
+struct ProposedProgram: Codable, Hashable {
+    struct Item: Codable, Hashable {
+        var name: String
+        var sets: Int
+        var repsMin: Int
+        var repsMax: Int
+        var restSec: Int
+        var note: String
+    }
+
+    struct Day: Codable, Hashable {
+        var name: String
+        var exercises: [Item]
+    }
+
+    var name: String
+    var notes: String
+    var days: [Day]
+}
+
+struct ProposedFood: Codable, Hashable {
+    var meal: String
+    var items: [AIFoodItem]
+
+    var mealValue: Meal { Meal(rawValue: meal) ?? .snack }
+}
+
+// MARK: - JSON
+
+enum JSONTools {
+    static func parse(_ text: String) -> Any? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    /// Розбирає JSON від моделі (snake_case → camelCase) у потрібну структуру.
+    static func decode<T: Decodable>(_ type: T.Type, from object: Any) -> T? {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(type, from: data)
+    }
+}
+
+// MARK: - Клієнт Claude API (сирий HTTP: офіційного SDK для Swift немає)
+
+@MainActor
+enum Claude {
+    static let keychainKey = "anthropic_api_key"
+    private static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
+
+    static var apiKey: String? { SecureStore.get(keychainKey)?.trimmed }
+    static var hasKey: Bool { !(apiKey ?? "").isEmpty }
+
+    /// Один запит до Messages API. Повертає розібраний JSON відповіді.
+    static func request(system: String,
+                        messages: [[String: Any]],
+                        tools: [[String: Any]]? = nil,
+                        format: [String: Any]? = nil,
+                        effort: String = "medium",
+                        maxTokens: Int = 16000) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw AIError("Додайте API-ключ Anthropic у вкладці «Профіль» → «Помічник ШІ».")
+        }
+        let model = AIModel.current
+        var body: [String: Any] = [
+            "model": model.rawValue,
+            "max_tokens": maxTokens,
+            "system": system,
+            "messages": messages
+        ]
+        var outputConfig: [String: Any] = ["effort": effort]
+        if let format { outputConfig["format"] = format }
+        body["output_config"] = outputConfig
+        if let tools, !tools.isEmpty { body["tools"] = tools }
+        if model.usesServerFallback { body["fallbacks"] = "default" }
+        let payload = try JSONSerialization.data(withJSONObject: body)
+
+        var lastError: Error = AIError("Невідома помилка ШІ")
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
+            }
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 300
+            req.httpBody = payload
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.setValue(key, forHTTPHeaderField: "x-api-key")
+            req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+            if model.usesServerFallback {
+                req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+            }
+
+            let result: (Data, URLResponse)
+            do {
+                result = try await URLSession.shared.data(for: req)
+            } catch {
+                if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
+                lastError = AIError("Немає з'єднання з сервером ШІ. Перевірте інтернет.")
+                continue
+            }
+
+            let (data, response) = result
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if (200..<300).contains(status) { return json }
+
+            let apiMessage = ((json["error"] as? [String: Any])?["message"] as? String)
+                ?? String(data: data, encoding: .utf8) ?? ""
+            let error = AIError(describe(status: status, message: apiMessage))
+            if status == 429 || status >= 500 {
+                lastError = error
+                continue
+            }
+            throw error
+        }
+        throw lastError
+    }
+
+    private static func describe(status: Int, message: String) -> String {
+        let lower = message.lowercased()
+        switch status {
+        case 401:
+            return "Невірний API-ключ. Перевірте його у вкладці «Профіль»."
+        case 403:
+            return "Доступ заборонено: \(message)"
+        case 400 where lower.contains("credit") || lower.contains("balance"):
+            return "На балансі Anthropic API недостатньо коштів. Поповніть його на console.anthropic.com."
+        case 429:
+            return "Забагато запитів. Зачекайте хвилину й спробуйте знову."
+        case 529:
+            return "Сервери ШІ зараз перевантажені. Спробуйте трохи пізніше."
+        default:
+            return "Помилка ШІ (\(status)): \(message)"
+        }
+    }
+
+    // MARK: Розбір відповіді
+
+    static func blocks(_ response: [String: Any]) -> [[String: Any]] {
+        response["content"] as? [[String: Any]] ?? []
+    }
+
+    static func text(of blocks: [[String: Any]]) -> String {
+        blocks
+            .filter { ($0["type"] as? String) == "text" }
+            .compactMap { $0["text"] as? String }
+            .joined(separator: "\n\n")
+            .trimmed
+    }
+
+    /// Блоки, які можна повернути моделі в наступному запиті.
+    /// Якщо всередині відповіді спрацював запасний маршрут (блок `fallback`), то до нього лишаємо тільки текст.
+    static func echoable(_ blocks: [[String: Any]]) -> [[String: Any]] {
+        guard let boundary = blocks.lastIndex(where: { ($0["type"] as? String) == "fallback" }) else { return blocks }
+        var result: [[String: Any]] = []
+        for (index, block) in blocks.enumerated() {
+            if index >= boundary || (block["type"] as? String) == "text" {
+                result.append(block)
+            }
+        }
+        return result
+    }
+
+    // MARK: Чат з інструментами
+
+    /// Розмова з помічником. Історія — лише текст (без блоків міркувань), тож її можна обрізати й перебудовувати.
+    /// Усередині одного ходу блоки відповіді повертаються моделі без змін.
+    /// `onToolCall` повертає nil, якщо виклик прийнято, або текст помилки для моделі.
+    static func runChat(system: String,
+                        history: [[String: Any]],
+                        tools: [[String: Any]],
+                        onToolCall: (String, [String: Any]) -> String?) async throws -> String {
+        var messages = history
+        var texts: [String] = []
+        for _ in 0..<5 {
+            let response = try await request(system: system, messages: messages, tools: tools, effort: "medium")
+            let stopReason = response["stop_reason"] as? String ?? ""
+            if stopReason == "refusal" {
+                texts.append("Вибачте, цей запит відхилено системою безпеки. Спробуйте переформулювати.")
+                break
+            }
+            let content = echoable(blocks(response))
+            let replyText = text(of: content)
+            if !replyText.isEmpty { texts.append(replyText) }
+
+            let toolUses = content.filter { ($0["type"] as? String) == "tool_use" }
+            guard stopReason == "tool_use", !toolUses.isEmpty else {
+                if stopReason == "max_tokens" { texts.append("(Відповідь обрізано через обмеження довжини.)") }
+                break
+            }
+
+            var results: [[String: Any]] = []
+            for use in toolUses {
+                let id = use["id"] as? String ?? ""
+                let name = use["name"] as? String ?? ""
+                let input = use["input"] as? [String: Any] ?? [:]
+                if let problem = onToolCall(name, input) {
+                    results.append(["type": "tool_result", "tool_use_id": id, "content": problem, "is_error": true])
+                } else {
+                    results.append(["type": "tool_result", "tool_use_id": id,
+                                    "content": "Готово: користувач бачить картку з кнопкою підтвердження. Не повторюй її вміст повністю — коротко поясни головне."])
+                }
+            }
+            messages.append(["role": "assistant", "content": content])
+            messages.append(["role": "user", "content": results])
+        }
+        return texts.joined(separator: "\n\n")
+    }
+
+    // MARK: Оцінка їжі за фото чи описом
+
+    static func analyzeFood(imageJPEG: Data?, description: String) async throws -> FoodAnalysis {
+        var content: [[String: Any]] = []
+        if let imageJPEG {
+            content.append([
+                "type": "image",
+                "source": ["type": "base64", "media_type": "image/jpeg", "data": imageJPEG.base64EncodedString()]
+            ])
+        }
+        var prompt = imageJPEG != nil ? "Оціни їжу на фото." : "Оціни цю їжу."
+        let note = description.trimmed
+        if !note.isEmpty { prompt += "\nОпис / уточнення від користувача: \(note)" }
+        content.append(["type": "text", "text": prompt])
+
+        let schema = JSONTools.parse(Prompts.foodAnalysisSchema) as? [String: Any] ?? [:]
+        let format: [String: Any] = ["type": "json_schema", "schema": schema]
+        let response = try await request(system: Prompts.foodSystem,
+                                          messages: [["role": "user", "content": content]],
+                                          format: format,
+                                          effort: "medium")
+        if (response["stop_reason"] as? String) == "refusal" {
+            throw AIError("Запит відхилено. Спробуйте інше фото або опис.")
+        }
+        let raw = text(of: blocks(response))
+        guard let object = JSONTools.parse(raw), let analysis = JSONTools.decode(FoodAnalysis.self, from: object) else {
+            throw AIError("Не вдалося розібрати відповідь ШІ. Спробуйте ще раз.")
+        }
+        return analysis
+    }
+
+    // MARK: Просте запитання (техніка вправ тощо)
+
+    static func ask(_ question: String) async throws -> String {
+        let response = try await request(system: Prompts.coachShort,
+                                          messages: [["role": "user", "content": question]],
+                                          effort: "low")
+        if (response["stop_reason"] as? String) == "refusal" {
+            throw AIError("Запит відхилено системою безпеки.")
+        }
+        let answer = text(of: blocks(response))
+        if answer.isEmpty { throw AIError("Порожня відповідь. Спробуйте ще раз.") }
+        return answer
+    }
+}
+
+// MARK: - Тексти для моделі
+
+enum Prompts {
+    static let foodSystem = """
+    Ти — досвідчений нутриціолог. Визнач продукти або страви на фото чи в описі та оціни для кожного:
+    - grams — вагу порції в грамах (те, що реально на тарілці чи в упаковці, яку з'їдять);
+    - kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g — харчову цінність на 100 г.
+    Правила:
+    - Якщо на фото видно етикетку з харчовою цінністю — бери значення з неї. Якщо це упакований товар — вкажи бренд і назву, а вагу — масу упаковки або типової порції.
+    - Складну страву розбивай на основні компоненти (гарнір, м'ясо, соус), якщо це підвищує точність; суп чи борщ — одним пунктом.
+    - Враховуй приховані калорії: олію для смаження, соуси, заправки, цукор у напоях.
+    - Назви пиши українською, коротко.
+    - dish_name — загальна назва прийому їжі.
+    - confidence — low, medium або high.
+    - notes — 1–2 речення про припущення (наприклад, «порцію оцінено приблизно, заправку враховано як 1 ст. л. олії»).
+    - Якщо їжі не видно — поверни порожній список items і поясни це в notes.
+    """
+
+    static let foodAnalysisSchema = """
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dish_name", "items", "confidence", "notes"],
+      "properties": {
+        "dish_name": {"type": "string"},
+        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+        "notes": {"type": "string"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "grams", "kcal_per_100g", "protein_per_100g", "fat_per_100g", "carbs_per_100g"],
+            "properties": {
+              "name": {"type": "string"},
+              "grams": {"type": "number"},
+              "kcal_per_100g": {"type": "number"},
+              "protein_per_100g": {"type": "number"},
+              "fat_per_100g": {"type": "number"},
+              "carbs_per_100g": {"type": "number"}
+            }
+          }
+        }
+      }
+    }
+    """
+
+    static let coachShort = """
+    Ти — досвідчений тренер з силових тренувань і фізичної реабілітації. Відповідай українською, стисло й по пунктах.
+    Можна **жирний** шрифт і списки; не використовуй заголовки (#) і таблиці Markdown.
+    Наголошуй на безпеці. Якщо є біль чи травма — радь звернутися до лікаря або фізичного терапевта.
+    """
+
+    static let chatSystem = """
+    Ти — «Forma», персональний помічник з харчування й тренувань у застосунку на iPhone. Спілкуйся українською (або мовою, якою пише користувач), дружньо й по суті.
+
+    Що ти вмієш:
+    - аналізувати харчування, рахувати й пояснювати КБЖУ (калорії, білки, жири, вуглеводи), підказувати, як добрати білок або вкластися в норму;
+    - оцінювати страви на фото: вагу порцій, калорійність і БЖВ;
+    - складати й змінювати програми тренувань, пояснювати техніку вправ, радити щодо прогресії навантажень, розминки й відновлення.
+
+    Інструменти:
+    - propose_workout_program — коли користувач просить скласти нову програму або змінити наявну. Передавай програму повністю: усі дні й усі вправи, зокрема ті, що не змінюються. Для вправ використовуй назви з бібліотеки нижче, якщо вправа там є. Якщо бракує важливих даних (скільки днів на тиждень, досвід, травми, обладнання) — спершу коротко уточни.
+    - log_food — коли користувач пише, що щось з'їв, і хоче це записати (або каже «запиши»). Оцінюй вагу й КБЖУ на 100 г реалістично.
+    Після виклику інструмента користувач бачить картку з кнопкою підтвердження — не дублюй її вміст, лише коротко прокоментуй.
+
+    Правила:
+    - Спирайся на дані користувача нижче: профіль, норми, щоденник, вагу, програму, останні тренування.
+    - Пиши стисло: короткі абзаци та списки. Можна **жирний** шрифт; не використовуй заголовки (#) і таблиці Markdown.
+    - Ти не лікар. Якщо йдеться про біль, травми, хронічні хвороби, вагітність чи розлади харчової поведінки — радь звернутися до фахівця. Не радь дефіцит нижче ~1200 ккал для жінок і ~1500 ккал для чоловіків без нагляду лікаря, а також ризиковані препарати чи добавки.
+    """
+
+    static let chatToolsJSON = """
+    [
+      {
+        "name": "propose_workout_program",
+        "description": "Запропонувати користувачу нову або змінену програму тренувань. Застосунок покаже картку з кнопкою «Зберегти». Передавай програму повністю: усі дні та всі вправи.",
+        "strict": true,
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "notes", "days"],
+          "properties": {
+            "name": {"type": "string", "description": "Назва програми"},
+            "notes": {"type": "string", "description": "Коротко: для кого програма, як чергувати дні, як прогресувати"},
+            "days": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "exercises"],
+                "properties": {
+                  "name": {"type": "string", "description": "Назва тренувального дня"},
+                  "exercises": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["name", "sets", "reps_min", "reps_max", "rest_sec", "note"],
+                      "properties": {
+                        "name": {"type": "string", "description": "Назва вправи українською (як у бібліотеці, якщо вона там є)"},
+                        "sets": {"type": "integer"},
+                        "reps_min": {"type": "integer"},
+                        "reps_max": {"type": "integer"},
+                        "rest_sec": {"type": "integer"},
+                        "note": {"type": "string", "description": "Порада щодо виконання або порожній рядок"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "log_food",
+        "description": "Запропонувати додати їжу в щоденник харчування користувача на сьогодні. Застосунок покаже картку з кнопкою «Додати».",
+        "strict": true,
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["meal", "items"],
+          "properties": {
+            "meal": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"]},
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "grams", "kcal_per_100g", "protein_per_100g", "fat_per_100g", "carbs_per_100g"],
+                "properties": {
+                  "name": {"type": "string"},
+                  "grams": {"type": "number"},
+                  "kcal_per_100g": {"type": "number"},
+                  "protein_per_100g": {"type": "number"},
+                  "fat_per_100g": {"type": "number"},
+                  "carbs_per_100g": {"type": "number"}
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+    """
+
+    static var chatTools: [[String: Any]] {
+        JSONTools.parse(chatToolsJSON) as? [[String: Any]] ?? []
+    }
+}

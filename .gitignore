@@ -5,6 +5,7 @@ CLAUDE.md
 # Генерується XcodeGen / збіркою
 *.xcodeproj
 Sources/Info.plist
+Forma/Sources/Info.plist
 build/
 Payload/
 *.ipa
