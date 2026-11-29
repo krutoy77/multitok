@@ -4,7 +4,9 @@ import WebKit
 enum PageScripts {
     @MainActor
     static func scripts(for mode: SiteMode) -> [WKUserScript] {
-        var result: [WKUserScript] = []
+        var result: [WKUserScript] = [
+            WKUserScript(source: hideAppPrompts, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        ]
         if mode != .mobile {
             result.append(WKUserScript(source: pretendDesktop,
                                        injectionTime: .atDocumentStart,
@@ -17,6 +19,40 @@ enum PageScripts {
         }
         return result
     }
+
+    /// Ховає заклики «Відкрити застосунок» і сам закриває вікно «Воспользуйтесь всеми
+    /// функциями приложения», натискаючи в ньому «Не сейчас» (так TikTok знімає й
+    /// блокування прокрутки). Назви елементів підглянуті в мобільній версії tiktok.com
+    /// (листопад 2026); якщо TikTok їх змінить, тут треба оновити селектори.
+    /// Вікно входу (#login-modal без заклику) не чіпаємо.
+    static let hideAppPrompts = #"""
+    (function () {
+      var CSS =
+        '[class*="ButtonCTAOpenApp"], [class*="OpenAppBanner"], [class*="DownloadApp"],' +
+        '[data-e2e$="cta-container"] { display: none !important; }' +
+        'div[class*="DivModalContainer"]:has([data-e2e$="cta-container"]) { display: none !important; }';
+      function addStyle() {
+        if (document.getElementById('multitok-hide')) return;
+        var style = document.createElement('style');
+        style.id = 'multitok-hide';
+        style.textContent = CSS;
+        (document.head || document.documentElement).appendChild(style);
+      }
+      var queued = false;
+      function check() {
+        queued = false;
+        addStyle();
+        // click() працює і для схованої кнопки.
+        var notNow = document.querySelector('[data-e2e$="cta-cancel-btn"]');
+        if (notNow) notNow.click();
+      }
+      // Сайт змінює сторінку дуже часто — перевіряємо не частіше за раз на кадр.
+      new MutationObserver(function () {
+        if (!queued) { queued = true; requestAnimationFrame(check); }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+      check();
+    })();
+    """#
 
     /// User-Agent уже каже «Mac», але WebView на iPhone видає себе ще двома полями:
     /// navigator.platform = "iPhone" і maxTouchPoints > 0. Підміняємо їх на значення

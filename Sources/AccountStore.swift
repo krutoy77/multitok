@@ -3,21 +3,21 @@ import WebKit
 
 /// Яку версію tiktok.com показувати в акаунті.
 enum SiteMode: String, Codable, CaseIterable, Identifiable {
-    /// Комп'ютерна версія, розкладена під ширину телефона. TikTok не обриває стрічку
-    /// і не вимагає ставити застосунок.
+    /// Мобільна версія: для TikTok це Safari на iPhone. Типова.
+    /// Вікна «скачайте застосунок» ховає PageScripts.hideAppPrompts.
+    case mobile
+    /// Комп'ютерна версія, розкладена під ширину телефона (для TikTok це Safari на Mac).
     case desktopFit
     /// Комп'ютерна версія як на ноутбуці: дрібно, але можна збільшувати пальцями.
     case desktopFull
-    /// Мобільна версія: після кількох відео TikTok постійно просить скачати застосунок.
-    case mobile
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .mobile: return "Мобільна"
         case .desktopFit: return "Комп'ютерна під екран"
         case .desktopFull: return "Комп'ютерна повна"
-        case .mobile: return "Мобільна"
         }
     }
 }
@@ -28,7 +28,7 @@ struct Account: Identifiable, Codable, Hashable {
     var name: String
     var mode: SiteMode
 
-    init(id: UUID = UUID(), name: String, mode: SiteMode = .desktopFit) {
+    init(id: UUID = UUID(), name: String, mode: SiteMode = .mobile) {
         self.id = id
         self.name = name
         self.mode = mode
@@ -42,9 +42,8 @@ struct Account: Identifiable, Codable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        // В акаунтах з версії 1.0 поля mode ще немає (було desktopMode) —
-        // переводимо їх на нову типову версію, бо мобільна виявилась непридатною.
-        mode = (try? c.decodeIfPresent(SiteMode.self, forKey: .mode)) ?? .desktopFit
+        // В акаунтах з версії 1.0 поля mode ще немає (було desktopMode) — вони стають мобільними.
+        mode = (try? c.decodeIfPresent(SiteMode.self, forKey: .mode)) ?? .mobile
     }
 
     func encode(to encoder: Encoder) throws {
