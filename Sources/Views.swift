@@ -93,7 +93,7 @@ struct AccountRow: View {
                 .background(Circle().fill(color(for: account.id)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name).font(.body)
-                Text(account.desktopMode ? "Комп'ютерна версія" : "Мобільна версія")
+                Text(account.mode.title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -120,9 +120,17 @@ struct EditAccountSheet: View {
                     TextField("Назва", text: $account.name)
                 }
                 Section {
-                    Toggle("Комп'ютерна версія сайту", isOn: $account.desktopMode)
+                    Picker("Версія сайту", selection: $account.mode) {
+                        ForEach(SiteMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("Версія сайту")
                 } footer: {
-                    Text("Комп'ютерна версія краще підходить для завантаження відео і рідше просить відкрити застосунок. Мобільна зручніша, щоб гортати стрічку.")
+                    Text("«Комп'ютерна під екран» — стрічка без вимог поставити застосунок. Якщо щось з'їжджає, спробуй «Комп'ютерна повна»: дрібніше, але можна збільшувати двома пальцями. «Мобільна» після кількох відео постійно просить скачати застосунок.")
                 }
             }
             .navigationTitle("Акаунт")

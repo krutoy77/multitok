@@ -32,10 +32,15 @@ final class WebViewPool {
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.id)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        config.defaultWebpagePreferences.preferredContentMode = account.desktopMode ? .desktop : .mobile
+        // .desktop = сторінка шириною 980 px, зменшена під екран. Для «під екран» лишаємо
+        // .mobile: тоді WebView слухається viewport, який ставить PageScripts.fitToScreen.
+        config.defaultWebpagePreferences.preferredContentMode = account.mode == .desktopFull ? .desktop : .mobile
+        for script in PageScripts.scripts(for: account.mode) {
+            config.userContentController.addUserScript(script)
+        }
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = account.desktopMode ? UA.desktop : UA.mobile
+        webView.customUserAgent = account.mode == .mobile ? UA.mobile : UA.desktop
         webView.navigationDelegate = blocker
         webView.uiDelegate = blocker
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -72,14 +77,22 @@ final class WebViewPool {
 @MainActor
 final class NavigationBlocker: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let allowedSchemes: Set<String> = ["http", "https", "about", "blob", "data"]
+    /// Сторінки, куди TikTok відправляє «скачати застосунок».
+    private let blockedHosts: Set<String> = ["apps.apple.com", "itunes.apple.com"]
 
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let scheme = navigationAction.request.url?.scheme?.lowercased() else {
+        guard let url = navigationAction.request.url,
+              let scheme = url.scheme?.lowercased() else {
             return .cancel
         }
-        // snssdk1233://, tiktok://, intent:// і т.д. — це спроби відкрити застосунок.
+        // snssdk1233://, tiktok://, intent://, itms-apps:// і т.д. — спроби відкрити застосунок.
         if !allowedSchemes.contains(scheme) {
+            return .cancel
+        }
+        // App Store і посилання-«трампліни» AppsFlyer (*.onelink.me), що ведуть туди ж.
+        if let host = url.host?.lowercased(),
+           blockedHosts.contains(host) || host.hasSuffix("onelink.me") {
             return .cancel
         }
         // allow + 2 = «дозволити, але не відкривати universal link в іншому застосунку».
