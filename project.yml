@@ -13,6 +13,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: MultiTok
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
