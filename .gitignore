@@ -1,0 +1,14 @@
+# Особисті нотатки й налаштування Claude — лише на цьому ноутбуці
+CLAUDE.md
+.claude/
+
+# Генерується XcodeGen / збіркою
+*.xcodeproj
+Sources/Info.plist
+build/
+Payload/
+*.ipa
+
+# Системне сміття
+.DS_Store
+Thumbs.db
