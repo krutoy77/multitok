@@ -139,14 +139,19 @@ enum Claude {
         if let format { outputConfig["format"] = format }
         body["output_config"] = outputConfig
         if let tools, !tools.isEmpty { body["tools"] = tools }
-        if model.usesServerFallback { body["fallbacks"] = "default" }
-        let payload = try JSONSerialization.data(withJSONObject: body)
 
+        // Серверний запасний маршрут на випадок відмови фільтрів; якщо API його не прийме — повторюємо без нього.
+        var useFallback = model.usesServerFallback
         var lastError: Error = AIError("Невідома помилка ШІ")
-        for attempt in 0..<3 {
+        var attempt = 0
+        while attempt < 3 {
             if attempt > 0 {
                 try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
             }
+            attempt += 1
+            var requestBody = body
+            if useFallback { requestBody["fallbacks"] = "default" }
+            let payload = try JSONSerialization.data(withJSONObject: requestBody)
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
             req.timeoutInterval = 300
@@ -154,7 +159,7 @@ enum Claude {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.setValue(key, forHTTPHeaderField: "x-api-key")
             req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-            if model.usesServerFallback {
+            if useFallback {
                 req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
             }
 
@@ -174,6 +179,11 @@ enum Claude {
 
             let apiMessage = ((json["error"] as? [String: Any])?["message"] as? String)
                 ?? String(data: data, encoding: .utf8) ?? ""
+            if status == 400 && useFallback && apiMessage.lowercased().contains("fallback") {
+                useFallback = false
+                attempt -= 1
+                continue
+            }
             let error = AIError(describe(status: status, message: apiMessage))
             if status == 429 || status >= 500 {
                 lastError = error
