@@ -316,6 +316,23 @@ enum Claude {
         return analysis
     }
 
+    // MARK: Перевірка ключа
+
+    /// Короткий запит: перевіряє ключ, баланс і вибрану модель.
+    static func checkConnection() async throws -> String {
+        let response = try await request(system: "Ти — помічник у фітнес-застосунку Forma. Відповідай одним коротким реченням українською.",
+                                          messages: [["role": "user", "content": "Привітайся з користувачем одним реченням."]],
+                                          effort: "low",
+                                          maxTokens: 2000)
+        if (response["stop_reason"] as? String) == "refusal" {
+            throw AIError("Запит відхилено системою безпеки.")
+        }
+        let model = response["model"] as? String ?? AIModel.current.rawValue
+        let answer = text(of: blocks(response))
+        if answer.isEmpty { throw AIError("Порожня відповідь від моделі \(model).") }
+        return "Модель \(model): «\(answer)»"
+    }
+
     // MARK: Просте запитання (техніка вправ тощо)
 
     static func ask(_ question: String) async throws -> String {

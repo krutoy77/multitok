@@ -12,6 +12,9 @@ struct ProfileView: View {
     @State var showImport = false
     @State var message: String? = nil
     @State var showReset = false
+    @State var checking = false
+    @State var checkResult: String? = nil
+    @State var checkOK = false
 
     var body: some View {
         NavigationStack {
@@ -113,8 +116,26 @@ struct ProfileView: View {
             if router.hasAIKey {
                 Label("Ключ збережено на цьому iPhone", systemImage: "checkmark.seal.fill")
                     .foregroundStyle(.green)
+                Button {
+                    Task { await checkKey() }
+                } label: {
+                    HStack {
+                        Label("Перевірити підключення", systemImage: "antenna.radiowaves.left.and.right")
+                        if checking {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(checking)
+                if let checkResult {
+                    Text(checkResult)
+                        .font(.footnote)
+                        .foregroundStyle(checkOK ? Color.green : Color.red)
+                }
                 Button("Видалити ключ", role: .destructive) {
                     SecureStore.delete(Claude.keychainKey)
+                    checkResult = nil
                     router.refreshKey()
                 }
             } else {
@@ -125,6 +146,7 @@ struct ProfileView: View {
                     SecureStore.set(apiKeyInput.trimmed, for: Claude.keychainKey)
                     apiKeyInput = ""
                     router.refreshKey()
+                    Task { await checkKey() }
                 }
                 .disabled(apiKeyInput.trimmed.isEmpty)
             }
@@ -181,6 +203,20 @@ struct ProfileView: View {
             Text("Значення КБЖУ орієнтовні. Поради помічника не замінюють консультацію лікаря чи дієтолога.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private func checkKey() async {
+        checking = true
+        checkResult = nil
+        defer { checking = false }
+        do {
+            let reply = try await Claude.checkConnection()
+            checkOK = true
+            checkResult = "Працює ✓ " + reply
+        } catch {
+            checkOK = false
+            checkResult = error.localizedDescription
         }
     }
 
