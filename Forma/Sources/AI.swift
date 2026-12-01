@@ -53,6 +53,7 @@ struct FoodAnalysis: Codable {
     var items: [AIFoodItem]
     var confidence: String
     var notes: String
+    var rating: FoodRating?
 
     var confidenceTitle: String {
         switch confidence {
@@ -88,6 +89,27 @@ struct ProposedFood: Codable, Hashable {
     var items: [AIFoodItem]
 
     var mealValue: Meal { Meal(rawValue: meal) ?? .snack }
+}
+
+/// Заміна однієї вправи в програмі (інструмент чату).
+struct ProposedReplacement: Codable, Hashable {
+    var dayName: String
+    var oldExercise: String
+    var newExercise: String
+    var sets: Int
+    var repsMin: Int
+    var repsMax: Int
+    var restSec: Int
+    var reason: String
+}
+
+struct AIAlternative: Codable, Hashable {
+    var name: String
+    var why: String
+}
+
+struct AIAlternatives: Codable {
+    var alternatives: [AIAlternative]
 }
 
 // MARK: - JSON
@@ -355,6 +377,47 @@ enum Claude {
         throw AIError("Не вдалося розібрати відповідь ШІ. Спробуйте ще раз.")
     }
 
+    // MARK: Оцінка продукту чи страви
+
+    static func rateFood(name: String, per100: Nutrients, grams: Double?) async throws -> FoodRating {
+        var prompt = "Оціни продукт або страву «\(name)». На 100 г: \(per100.line)."
+        if let grams, grams > 0 { prompt += " Порція: \(Fmt.int(grams)) г." }
+        let schema = JSONTools.parse(Prompts.ratingSchema) as? [String: Any] ?? [:]
+        let response = try await request(system: Prompts.ratingSystem,
+                                          messages: [["role": "user", "content": prompt]],
+                                          format: ["type": "json_schema", "schema": schema],
+                                          effort: "low")
+        if (response["stop_reason"] as? String) == "refusal" {
+            throw AIError("Запит відхилено системою безпеки.")
+        }
+        guard let object = JSONTools.parse(text(of: blocks(response))),
+              let rating = JSONTools.decode(FoodRating.self, from: object) else {
+            throw AIError("Не вдалося розібрати оцінку. Спробуйте ще раз.")
+        }
+        return rating
+    }
+
+    // MARK: Схожі вправи
+
+    static func suggestAlternatives(for exercise: Exercise, library: [String], note: String) async throws -> [AIAlternative] {
+        var prompt = "Запропонуй 4 схожі вправи на заміну «\(exercise.name)» (\(exercise.equipment.title.lowercased()), група: \(exercise.muscle.title.lowercased())). "
+        prompt += "Вони мають навантажувати ті самі м'язи. Обирай назви з бібліотеки застосунку, якщо підходить: \(library.joined(separator: ", "))."
+        if !note.trimmed.isEmpty { prompt += " Побажання користувача: \(note.trimmed)." }
+        let schema = JSONTools.parse(Prompts.alternativesSchema) as? [String: Any] ?? [:]
+        let response = try await request(system: Prompts.coachShort,
+                                          messages: [["role": "user", "content": prompt]],
+                                          format: ["type": "json_schema", "schema": schema],
+                                          effort: "low")
+        if (response["stop_reason"] as? String) == "refusal" {
+            throw AIError("Запит відхилено системою безпеки.")
+        }
+        guard let object = JSONTools.parse(text(of: blocks(response))),
+              let result = JSONTools.decode(AIAlternatives.self, from: object) else {
+            throw AIError("Не вдалося розібрати відповідь. Спробуйте ще раз.")
+        }
+        return result.alternatives
+    }
+
     // MARK: Перевірка ключа
 
     /// Короткий запит: перевіряє ключ, баланс і вибрану модель.
@@ -403,17 +466,32 @@ enum Prompts {
     - confidence — low, medium або high.
     - notes — 1–2 речення про припущення (наприклад, «порцію оцінено приблизно, заправку враховано як 1 ст. л. олії»).
     - Якщо їжі не видно — поверни порожній список items і поясни це в notes.
+    - rating — оцінка всієї страви з погляду здорового харчування й цілей користувача:
+      score від 1 до 10; verdict — один короткий підсумок; pros — 1–4 короткі плюси (напр. «багато білка», «є клітковина»);
+      cons — 0–4 короткі мінуси (напр. «багато цукру», «багато насичених жирів», «багато солі»); tip — одна практична порада.
     """
 
     static let foodAnalysisSchema = """
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["dish_name", "items", "confidence", "notes"],
+      "required": ["dish_name", "items", "confidence", "notes", "rating"],
       "properties": {
         "dish_name": {"type": "string"},
         "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
         "notes": {"type": "string"},
+        "rating": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["score", "verdict", "pros", "cons", "tip"],
+          "properties": {
+            "score": {"type": "integer"},
+            "verdict": {"type": "string"},
+            "pros": {"type": "array", "items": {"type": "string"}},
+            "cons": {"type": "array", "items": {"type": "string"}},
+            "tip": {"type": "string"}
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -427,6 +505,49 @@ enum Prompts {
               "protein_per_100g": {"type": "number"},
               "fat_per_100g": {"type": "number"},
               "carbs_per_100g": {"type": "number"}
+            }
+          }
+        }
+      }
+    }
+    """
+
+    static let ratingSystem = """
+    Ти — нутриціолог. Коротко оціни продукт або страву з погляду здорового харчування.
+    score — ціле від 1 до 10. verdict — один короткий підсумок. pros — 1–4 короткі плюси («багато білка», «мало калорій»).
+    cons — 0–4 короткі мінуси («багато цукру», «багато солі», «трансжири»). tip — одна практична порада. Пиши українською.
+    """
+
+    static let ratingSchema = """
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "verdict", "pros", "cons", "tip"],
+      "properties": {
+        "score": {"type": "integer"},
+        "verdict": {"type": "string"},
+        "pros": {"type": "array", "items": {"type": "string"}},
+        "cons": {"type": "array", "items": {"type": "string"}},
+        "tip": {"type": "string"}
+      }
+    }
+    """
+
+    static let alternativesSchema = """
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alternatives"],
+      "properties": {
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "why"],
+            "properties": {
+              "name": {"type": "string"},
+              "why": {"type": "string"}
             }
           }
         }
@@ -450,7 +571,9 @@ enum Prompts {
 
     Інструменти:
     - propose_workout_program — коли користувач просить скласти нову програму або змінити наявну. Передавай програму повністю: усі дні й усі вправи, зокрема ті, що не змінюються. Для вправ використовуй назви з бібліотеки нижче, якщо вправа там є. Якщо бракує важливих даних (скільки днів на тиждень, досвід, травми, обладнання) — спершу коротко уточни.
+    - replace_exercise — коли користувач просить замінити одну вправу в програмі на іншу (через травму, відсутність тренажера, нудьгу тощо). Підбери схожу вправу на ті самі м'язи; day_name і old_exercise пиши точно як в активній програмі.
     - log_food — коли користувач пише, що щось з'їв, і хоче це записати (або каже «запиши»). Оцінюй вагу й КБЖУ на 100 г реалістично.
+    - Коли просять «покращити програму», проаналізуй останні тренування й прогрес, коротко поясни зміни і виклич propose_workout_program з повною оновленою програмою.
     Після виклику інструмента користувач бачить картку з кнопкою підтвердження — не дублюй її вміст, лише коротко прокоментуй.
 
     Правила:
@@ -499,6 +622,26 @@ enum Prompts {
                 }
               }
             }
+          }
+        }
+      },
+      {
+        "name": "replace_exercise",
+        "description": "Запропонувати заміну однієї вправи в активній програмі тренувань. Застосунок покаже картку з кнопкою «Замінити».",
+        "strict": true,
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["day_name", "old_exercise", "new_exercise", "sets", "reps_min", "reps_max", "rest_sec", "reason"],
+          "properties": {
+            "day_name": {"type": "string", "description": "Назва дня програми, як в активній програмі"},
+            "old_exercise": {"type": "string", "description": "Назва вправи, яку замінюємо, як в активній програмі"},
+            "new_exercise": {"type": "string", "description": "Назва нової вправи українською (з бібліотеки, якщо є)"},
+            "sets": {"type": "integer"},
+            "reps_min": {"type": "integer"},
+            "reps_max": {"type": "integer"},
+            "rest_sec": {"type": "integer"},
+            "reason": {"type": "string", "description": "Коротко: чому ця заміна підходить"}
           }
         }
       },

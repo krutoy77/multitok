@@ -301,6 +301,7 @@ struct SessionRow: View {
 
 struct WorkoutEditorView: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject var router: AppRouter
     @Environment(\.dismiss) var dismiss
     @State var session: WorkoutSession
     @State var showPicker = false
@@ -308,6 +309,7 @@ struct WorkoutEditorView: View {
     @State var restEnd: Date? = nil
     @State var restTotal = 90
     @State var infoExercise: Exercise? = nil
+    @State var replacing: SessionRef? = nil
     let isActive: Bool
 
     init(session: WorkoutSession) {
@@ -351,6 +353,10 @@ struct WorkoutEditorView: View {
                             hideKeyboard()
                             let id = exercise.id
                             session.exercises.removeAll { $0.id == id }
+                        },
+                        onReplace: { replacing = SessionRef(id: exercise.id) },
+                        isRecord: { set in
+                            store.isWeightRecord(set, exerciseId: exercise.exerciseId, excluding: session.id)
                         }
                     )
                 }
@@ -420,8 +426,27 @@ struct WorkoutEditorView: View {
             .sheet(item: $infoExercise) { exercise in
                 ExerciseInfoSheet(exercise: exercise)
                     .environmentObject(store)
+                    .environmentObject(router)
+            }
+            .sheet(item: $replacing) { ref in
+                if let current = session.exercises.first(where: { $0.id == ref.id }) {
+                    AlternativesSheet(exercise: store.exercise(current.exerciseId)) { picked in
+                        replaceExercise(ref.id, with: picked)
+                    }
+                    .environmentObject(store)
+                    .environmentObject(router)
+                }
             }
         }
+    }
+
+    private func replaceExercise(_ id: UUID, with picked: Exercise) {
+        guard let index = session.exercises.firstIndex(where: { $0.id == id }) else { return }
+        let old = session.exercises[index]
+        var rebuilt = store.makeSessionExercise(exerciseId: picked.id, sets: max(old.sets.count, 1), repsMin: old.repsMin,
+                                                repsMax: old.repsMax, restSec: old.restSec, note: old.note)
+        rebuilt.id = old.id
+        withAnimation(.snappy) { session.exercises[index] = rebuilt }
     }
 
     private func finish(onlyDone: Bool) {
@@ -438,6 +463,8 @@ struct ExerciseSessionSection: View {
     var onSetDone: (Int) -> Void
     var onInfo: () -> Void
     var onRemove: () -> Void
+    var onReplace: () -> Void = {}
+    var isRecord: (SetEntry) -> Bool = { _ in false }
 
     private var planText: String {
         let reps = exercise.repsMin == exercise.repsMax ? "\(exercise.repsMin)" : "\(exercise.repsMin)–\(exercise.repsMax)"
@@ -468,7 +495,8 @@ struct ExerciseSessionSection: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
             ForEach($exercise.sets) { $set in
-                SetRow(number: (exercise.sets.firstIndex(where: { $0.id == set.id }) ?? 0) + 1, set: $set) {
+                SetRow(number: (exercise.sets.firstIndex(where: { $0.id == set.id }) ?? 0) + 1, set: $set,
+                       isRecord: isRecord(set)) {
                     onSetDone(exercise.restSec)
                 }
             }
@@ -504,6 +532,7 @@ struct ExerciseSessionSection: View {
                 Spacer()
                 Menu {
                     Button("Техніка виконання", systemImage: "info.circle", action: onInfo)
+                    Button("Замінити схожою", systemImage: "arrow.triangle.2.circlepath", action: onReplace)
                     Button("Видалити вправу", systemImage: "trash", role: .destructive, action: onRemove)
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3)
@@ -517,13 +546,23 @@ struct ExerciseSessionSection: View {
 struct SetRow: View {
     let number: Int
     @Binding var set: SetEntry
+    var isRecord = false
     var onDone: () -> Void
 
     var body: some View {
         HStack {
-            Text("\(number)")
-                .frame(width: 28, alignment: .leading)
-                .foregroundStyle(.secondary)
+            Group {
+                if isRecord {
+                    Image(systemName: "trophy.fill")
+                        .foregroundStyle(Color.yellow)
+                        .symbolEffect(.bounce, value: isRecord)
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    Text("\(number)").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 28, alignment: .leading)
+            .animation(.snappy, value: isRecord)
             DecimalField(placeholder: "0", value: $set.weight)
                 .multilineTextAlignment(.center)
                 .padding(.vertical, 6)
@@ -773,14 +812,18 @@ struct ExerciseLibraryView: View {
 
 struct ExerciseDetailView: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject var router: AppRouter
     @Environment(\.dismiss) var dismiss
     let exercise: Exercise
     @State var aiText: String? = nil
     @State var loading = false
     @State var errorText: String? = nil
+    @State var metric: ChartMetric = .e1rm
 
     var body: some View {
         let history = store.history(of: exercise.id)
+        let guide = ExerciseGuides.guide(for: exercise.id)
+        let records = store.records(of: exercise.id)
         List {
             Section {
                 ExerciseDemo(exercise: exercise)
@@ -792,11 +835,71 @@ struct ExerciseDetailView: View {
                 }
             }
             Section {
-                LabeledContent("М'язи", value: exercise.muscle.title)
-                LabeledContent("Обладнання", value: exercise.equipment.title)
+                FlowLayout(spacing: 8) {
+                    pill(exercise.equipment.title, "dumbbell.fill", .orange)
+                    pill(exercise.muscle.title, exercise.muscle.symbol, exercise.muscle.color)
+                    if let guide {
+                        pill(guide.levelTitle, "chart.bar.fill", .blue)
+                        pill(guide.compound ? "Багатосуглобова" : "Ізолююча", "point.3.connected.trianglepath.dotted", .purple)
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
+            Section("Які м'язи працюють") {
+                if let guide {
+                    MuscleChips(title: "Основні", muscles: guide.primary, strong: true)
+                    if !guide.secondary.isEmpty {
+                        MuscleChips(title: "Допоміжні", muscles: guide.secondary, strong: false)
+                    }
+                } else {
+                    LabeledContent("Група м'язів", value: exercise.muscle.title)
+                }
+            }
+            Section("Записати результат") {
+                ExerciseQuickLog(exercise: exercise)
+            }
+            if records.sessions > 0 {
+                Section("Особисті рекорди") {
+                    RecordsGrid(records: records)
+                }
+            }
+            if !history.isEmpty {
+                Section("Прогрес") {
+                    Picker("Показник", selection: $metric) {
+                        ForEach(ChartMetric.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    ExerciseProgressChart(points: history, metric: metric)
+                        .frame(height: 190)
+                        .padding(.vertical, 6)
+                }
+            }
+            if let guide {
+                Section("Техніка покроково") {
+                    ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("\(index + 1)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.green, in: Circle())
+                            Text(step).font(.subheadline)
+                        }
+                    }
+                }
+                Section("Типові помилки") {
+                    ForEach(guide.mistakes, id: \.self) { mistake in
+                        Label {
+                            Text(mistake).font(.subheadline)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
+                        }
+                    }
+                }
             }
             if !exercise.tip.isEmpty {
-                Section(exercise.isCustom ? "Нотатка" : "Коротко про техніку") {
+                Section(exercise.isCustom ? "Нотатка" : "Головне") {
                     Text(exercise.tip)
                 }
             }
@@ -819,12 +922,21 @@ struct ExerciseDetailView: View {
                     Text(errorText).font(.footnote).foregroundStyle(.red)
                 }
             }
-            if !history.isEmpty {
-                Section("Прогрес") {
-                    ExerciseProgressChart(points: history)
-                        .frame(height: 190)
-                        .padding(.vertical, 6)
+            Section("Схожі вправи") {
+                ForEach(store.alternatives(for: exercise, limit: 5)) { alternative in
+                    NavigationLink {
+                        ExerciseDetailView(exercise: alternative)
+                    } label: {
+                        ExerciseRow(exercise: alternative)
+                    }
                 }
+                Button {
+                    router.ask("Підбери кілька замін для вправи «\(exercise.name)» на ті самі м'язи з урахуванням мого обладнання. Якщо вона є в моїй програмі — запропонуй заміну карткою.")
+                } label: {
+                    Label("Спитати помічника про заміну", systemImage: "sparkles")
+                }
+            }
+            if !history.isEmpty {
                 Section("Історія") {
                     ForEach(history.reversed()) { point in
                         HStack {
@@ -852,8 +964,18 @@ struct ExerciseDetailView: View {
             }
         }
         .appBackground()
+        .keyboardDoneButton()
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func pill(_ title: String, _ icon: String, _ color: Color) -> some View {
+        Label(title, systemImage: icon)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .foregroundStyle(color)
+            .glassCard(cornerRadius: 14, tint: color)
     }
 
     private func explain() async {
@@ -886,20 +1008,43 @@ struct ExerciseInfoSheet: View {
 
 struct ExerciseProgressChart: View {
     let points: [ExercisePoint]
+    var metric: ChartMetric = .e1rm
 
     private var useReps: Bool { points.allSatisfy { $0.topWeight == 0 } }
 
+    private func value(_ point: ExercisePoint) -> Double {
+        if useReps { return Double(point.maxReps) }
+        switch metric {
+        case .e1rm: return point.e1rm
+        case .weight: return point.topWeight
+        case .volume: return point.volume
+        }
+    }
+
+    private var caption: String {
+        if useReps { return "Максимум повторів" }
+        switch metric {
+        case .e1rm: return "Розрахунковий 1ПМ, кг"
+        case .weight: return "Найбільша вага, кг"
+        case .volume: return "Тоннаж за тренування, кг"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(useReps ? "Максимум повторів" : "Розрахунковий 1ПМ, кг")
+            Text(caption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Chart(points) { point in
-                LineMark(x: .value("Дата", point.date), y: .value("Значення", useReps ? Double(point.maxReps) : point.e1rm))
+                LineMark(x: .value("Дата", point.date), y: .value("Значення", value(point)))
                     .interpolationMethod(.catmullRom)
-                PointMark(x: .value("Дата", point.date), y: .value("Значення", useReps ? Double(point.maxReps) : point.e1rm))
+                    .foregroundStyle(Theme.green)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                PointMark(x: .value("Дата", point.date), y: .value("Значення", value(point)))
+                    .foregroundStyle(Theme.green)
             }
             .chartYScale(domain: .automatic(includesZero: false))
+            .animation(.snappy, value: metric)
         }
     }
 }
@@ -996,12 +1141,21 @@ struct ProgramTemplatesView: View {
     }
 }
 
+struct ProgramSlot: Identifiable {
+    let dayId: UUID
+    let plannedId: UUID
+    let exerciseId: String
+    var id: UUID { plannedId }
+}
+
 struct ProgramEditorView: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject var router: AppRouter
     @Environment(\.dismiss) var dismiss
     @State var program: WorkoutProgram
     let isNew: Bool
     @State var pickerFor: SessionRef? = nil
+    @State var replacing: ProgramSlot? = nil
 
     init(program: WorkoutProgram, isNew: Bool) {
         _program = State(initialValue: program)
@@ -1032,6 +1186,19 @@ struct ProgramEditorView: View {
                                 }
                             }
                         }
+                        .swipeActions(edge: .leading) {
+                            Button {
+                                replacing = ProgramSlot(dayId: day.id, plannedId: planned.id, exerciseId: planned.exerciseId)
+                            } label: {
+                                Label("Замінити", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .tint(.orange)
+                        }
+                        .contextMenu {
+                            Button("Замінити схожою", systemImage: "arrow.triangle.2.circlepath") {
+                                replacing = ProgramSlot(dayId: day.id, plannedId: planned.id, exerciseId: planned.exerciseId)
+                            }
+                        }
                     }
                     .onDelete { offsets in
                         $day.wrappedValue.exercises.remove(atOffsets: offsets)
@@ -1058,6 +1225,16 @@ struct ProgramEditorView: View {
                 } label: {
                     Label("Додати тренувальний день", systemImage: "calendar.badge.plus")
                 }
+            } footer: {
+                Text("Свайп праворуч по вправі — замінити схожою, ліворуч — видалити.")
+            }
+            Section {
+                Button {
+                    store.saveProgram(program)
+                    router.ask("Покращ мою програму «\(program.name)»: подивись на останні тренування й прогрес, мою мету й рівень. Поясни, що й чому змінити, і запропонуй оновлену програму карткою.")
+                } label: {
+                    Label("Покращити програму з ШІ", systemImage: "sparkles")
+                }
             }
             if !isNew {
                 Section {
@@ -1082,6 +1259,16 @@ struct ProgramEditorView: View {
                 .bold()
                 .disabled(program.name.trimmed.isEmpty)
             }
+        }
+        .sheet(item: $replacing) { slot in
+            AlternativesSheet(exercise: store.exercise(slot.exerciseId)) { picked in
+                if let d = program.days.firstIndex(where: { $0.id == slot.dayId }),
+                   let e = program.days[d].exercises.firstIndex(where: { $0.id == slot.plannedId }) {
+                    withAnimation(.snappy) { program.days[d].exercises[e].exerciseId = picked.id }
+                }
+            }
+            .environmentObject(store)
+            .environmentObject(router)
         }
         .sheet(item: $pickerFor) { ref in
             ExercisePickerView { picked in

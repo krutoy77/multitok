@@ -4,6 +4,7 @@ struct ChatCard: Codable, Identifiable, Hashable {
     var id = UUID()
     var program: ProposedProgram? = nil
     var food: ProposedFood? = nil
+    var replacement: ProposedReplacement? = nil
     var applied = false
 
     /// Як картка виглядає в історії для моделі.
@@ -14,6 +15,9 @@ struct ChatCard: Codable, Identifiable, Hashable {
         if let food {
             let names = food.items.map(\.name).joined(separator: ", ")
             return "\n[Показано картку для щоденника: \(names)" + (applied ? ", користувач додав]" : "]")
+        }
+        if let replacement {
+            return "\n[Показано картку заміни «\(replacement.oldExercise)» → «\(replacement.newExercise)»" + (applied ? ", користувач замінив]" : "]")
         }
         return ""
     }
@@ -93,6 +97,12 @@ final class ChatStore: ObservableObject {
                         return "У програмі немає жодної вправи."
                     }
                     cards.append(ChatCard(program: program))
+                    return nil
+                case "replace_exercise":
+                    guard let replacement = JSONTools.decode(ProposedReplacement.self, from: input) else {
+                        return "Некоректні дані заміни."
+                    }
+                    cards.append(ChatCard(replacement: replacement))
                     return nil
                 case "log_food":
                     guard let food = JSONTools.decode(ProposedFood.self, from: input), !food.items.isEmpty else {

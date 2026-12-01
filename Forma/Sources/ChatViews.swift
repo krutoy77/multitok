@@ -14,7 +14,8 @@ struct ChatView: View {
     let suggestions = [
         "Оціни мій раціон за сьогодні. Чого не вистачає?",
         "Що з'їсти на вечерю, щоб добрати білок?",
-        "Як змінити мою програму тренувань, щоб прогресувати?",
+        "Покращ мою програму тренувань",
+        "Заміни в програмі жим лежачи на щось схоже",
         "Поясни техніку станової тяги",
         "Я з'їв 2 яйця і тост з маслом — запиши на сніданок"
     ]
@@ -257,6 +258,7 @@ struct ChatCardView: View {
     @EnvironmentObject var chat: ChatStore
     let card: ChatCard
     let messageId: UUID
+    @State var failed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -265,6 +267,9 @@ struct ChatCardView: View {
             }
             if let food = card.food {
                 foodContent(food)
+            }
+            if let replacement = card.replacement {
+                replacementContent(replacement)
             }
         }
         .padding(14)
@@ -329,6 +334,61 @@ struct ChatCardView: View {
         }
         .primaryButton()
         .disabled(card.applied)
+    }
+
+    @ViewBuilder
+    private func replacementContent(_ replacement: ProposedReplacement) -> some View {
+        Label("Заміна вправи · \(replacement.dayName)", systemImage: "arrow.triangle.2.circlepath").font(.headline)
+        HStack(alignment: .top, spacing: 10) {
+            exerciseMini(replacement.oldExercise)
+            Image(systemName: "arrow.right")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 26)
+            exerciseMini(replacement.newExercise)
+        }
+        Text("\(replacement.sets) × \(ChatCardView.reps(min: replacement.repsMin, max: replacement.repsMax)) · відпочинок \(replacement.restSec) с")
+            .font(.caption.weight(.semibold))
+        if !replacement.reason.isEmpty {
+            Text(replacement.reason).font(.footnote).foregroundStyle(.secondary)
+        }
+        Button {
+            if store.applyReplacement(replacement) {
+                failed = false
+                chat.markApplied(cardId: card.id, in: messageId)
+            } else {
+                failed = true
+            }
+        } label: {
+            Label(card.applied ? "Замінено в програмі" : "Замінити в активній програмі",
+                  systemImage: card.applied ? "checkmark" : "arrow.triangle.2.circlepath")
+                .frame(maxWidth: .infinity)
+        }
+        .primaryButton()
+        .disabled(card.applied)
+        if failed {
+            Text("Не знайшов цю вправу в активній програмі. Перевірте назву або замініть вручну в редакторі програми.")
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
+    }
+
+    private func exerciseMini(_ name: String) -> some View {
+        let target = AppStore.normalize(name)
+        let match = store.allExercises.first { AppStore.normalize($0.name) == target }
+            ?? Exercise(id: "preview", name: name, muscle: MuscleGroup.guess(from: name), equipment: Equipment.guess(from: name))
+        return VStack(spacing: 4) {
+            ExerciseThumb(exercise: match, width: 96, height: 70)
+            Text(name)
+                .font(.caption2)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(width: 96)
+        }
+    }
+
+    static func reps(min: Int, max: Int) -> String {
+        min == max ? "\(min)" : "\(min)–\(max)"
     }
 
     static func reps(_ item: ProposedProgram.Item) -> String {

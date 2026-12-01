@@ -203,6 +203,9 @@ struct EntryRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if let rating = entry.rating {
+                RatingBadge(rating: rating)
+            }
             Text(Fmt.int(entry.total.kcal))
                 .font(.body.weight(.semibold))
                 .monospacedDigit()
@@ -251,6 +254,10 @@ struct EditEntryView: View {
                 }
                 Section("Разом") {
                     NutrientsSummary(nutrients: entry.total)
+                }
+                Section {
+                    AIRatingSection(name: entry.name, per100: entry.isQuick ? entry.per100.scaled(1) : entry.per100,
+                                    grams: entry.isQuick ? nil : entry.grams, rating: $entry.rating)
                 }
                 Section {
                     Button("Додати ще раз на сьогодні") {
@@ -528,6 +535,7 @@ struct FoodAmountView: View {
 
     @State var grams: Double
     @State var saveToMine = false
+    @State var rating: FoodRating? = nil
 
     init(food: FoodItem, day: String, meal: Binding<Meal>, onAdded: @escaping () -> Void) {
         self.food = food
@@ -580,6 +588,9 @@ struct FoodAmountView: View {
             Section("Разом") {
                 NutrientsSummary(nutrients: food.per100.scaled(grams / 100))
             }
+            Section {
+                AIRatingSection(name: food.displayName, per100: food.per100, grams: grams, rating: $rating)
+            }
             if food.source == .openFoodFacts || food.source == .ai {
                 Section {
                     Toggle("Зберегти в «Мої продукти»", isOn: $saveToMine)
@@ -588,7 +599,7 @@ struct FoodAmountView: View {
             Section {
                 Button {
                     if saveToMine { store.saveCustomFood(food) }
-                    store.addFood(food, grams: grams, meal: meal, day: day)
+                    store.addFood(food, grams: grams, meal: meal, day: day, rating: rating)
                     onAdded()
                 } label: {
                     Text("Додати в щоденник").bold().frame(maxWidth: .infinity)

@@ -156,6 +156,11 @@ struct FoodAIView: View {
         } footer: {
             if !analysis.notes.isEmpty { Text(analysis.notes) }
         }
+        if let rating = analysis.rating {
+            Section {
+                FoodRatingCard(rating: rating)
+            }
+        }
         Section("Разом") {
             NutrientsSummary(nutrients: total)
             Picker("Прийом їжі", selection: $meal) {
@@ -165,7 +170,8 @@ struct FoodAIView: View {
         Section {
             Button {
                 for item in items where item.include && item.grams > 0 {
-                    store.addEntry(DiaryEntry(day: day, meal: meal, name: item.name, grams: item.grams, per100: item.per100))
+                    store.addEntry(DiaryEntry(day: day, meal: meal, name: item.name, grams: item.grams, per100: item.per100,
+                                              rating: analysis.rating))
                 }
                 onAdded()
             } label: {

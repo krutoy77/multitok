@@ -139,8 +139,8 @@ final class AppStore: ObservableObject {
         data.diary.append(entry)
     }
 
-    func addFood(_ food: FoodItem, grams: Double, meal: Meal, day: String) {
-        addEntry(DiaryEntry(day: day, meal: meal, name: food.displayName, grams: grams, per100: food.per100))
+    func addFood(_ food: FoodItem, grams: Double, meal: Meal, day: String, rating: FoodRating? = nil) {
+        addEntry(DiaryEntry(day: day, meal: meal, name: food.displayName, grams: grams, per100: food.per100, rating: rating))
     }
 
     func updateEntry(_ entry: DiaryEntry) {
@@ -256,7 +256,7 @@ final class AppStore: ObservableObject {
         data.customExercises.removeAll { $0.id == id }
     }
 
-    private static func normalize(_ name: String) -> String {
+    static func normalize(_ name: String) -> String {
         name.lowercased()
             .replacingOccurrences(of: "’", with: "'")
             .replacingOccurrences(of: "ʼ", with: "'")
@@ -468,6 +468,154 @@ final class AppStore: ObservableObject {
             }
         }
         return result
+    }
+
+    // MARK: - Швидкий запис, рекорди, заміни
+
+    static let quickLogTitle = "Швидкі записи"
+
+    /// Підходи, записані сьогодні з екрана вправи (без повного тренування).
+    func todayQuickSets(of exerciseId: String) -> [SetEntry] {
+        guard let session = data.sessions.first(where: { $0.isQuickLog && $0.day == DayKey.today }),
+              let exercise = session.exercises.first(where: { $0.exerciseId == exerciseId }) else { return [] }
+        return exercise.sets
+    }
+
+    func quickLog(exerciseId: String, weight: Double, reps: Int) {
+        let today = DayKey.today
+        var session: WorkoutSession
+        if let existing = data.sessions.first(where: { $0.isQuickLog && $0.day == today }) {
+            session = existing
+        } else {
+            session = WorkoutSession(day: today, startedAt: Date(), title: AppStore.quickLogTitle, exercises: [])
+            session.quickLog = true
+        }
+        let set = SetEntry(weight: weight, reps: reps, done: true)
+        if let index = session.exercises.firstIndex(where: { $0.exerciseId == exerciseId }) {
+            session.exercises[index].sets.append(set)
+        } else {
+            session.exercises.append(SessionExercise(exerciseId: exerciseId, sets: [set]))
+        }
+        session.finishedAt = Date()
+        updateSession(session)
+    }
+
+    func deleteQuickSet(exerciseId: String, setId: UUID) {
+        guard var session = data.sessions.first(where: { $0.isQuickLog && $0.day == DayKey.today }),
+              let index = session.exercises.firstIndex(where: { $0.exerciseId == exerciseId }) else { return }
+        session.exercises[index].sets.removeAll { $0.id == setId }
+        if session.exercises[index].sets.isEmpty { session.exercises.remove(at: index) }
+        if session.exercises.isEmpty {
+            deleteSession(id: session.id)
+        } else {
+            updateSession(session)
+        }
+    }
+
+    struct PersonalRecords {
+        var maxWeight: Double = 0
+        var maxWeightReps = 0
+        var bestE1RM: Double = 0
+        var maxReps = 0
+        var bestVolume: Double = 0
+        var sessions = 0
+        var lastDate: Date?
+    }
+
+    func records(of exerciseId: String) -> PersonalRecords {
+        var result = PersonalRecords()
+        for session in finishedSessions {
+            guard let exercise = session.exercises.first(where: { $0.exerciseId == exerciseId }) else { continue }
+            let sets = exercise.sets.filter { $0.reps > 0 }
+            guard !sets.isEmpty else { continue }
+            result.sessions += 1
+            if result.lastDate == nil { result.lastDate = session.startedAt }
+            for set in sets {
+                if set.weight > result.maxWeight || (set.weight == result.maxWeight && set.reps > result.maxWeightReps) {
+                    result.maxWeight = set.weight
+                    result.maxWeightReps = set.reps
+                }
+                result.bestE1RM = max(result.bestE1RM, AppStore.e1rm(set))
+                result.maxReps = max(result.maxReps, set.reps)
+            }
+            let volume = sets.reduce(0) { $0 + $1.weight * Double($1.reps) }
+            result.bestVolume = max(result.bestVolume, volume)
+        }
+        return result
+    }
+
+    /// Чи є цей підхід новим рекордом ваги для вправи (у порівнянні з минулими тренуваннями).
+    func isWeightRecord(_ set: SetEntry, exerciseId: String, excluding sessionId: UUID?) -> Bool {
+        guard set.weight > 0, set.reps > 0 else { return false }
+        var best: Double = 0
+        var hasHistory = false
+        for session in finishedSessions where session.id != sessionId {
+            guard let exercise = session.exercises.first(where: { $0.exerciseId == exerciseId }) else { continue }
+            hasHistory = true
+            best = max(best, exercise.sets.map(\.weight).max() ?? 0)
+        }
+        return hasHistory && set.weight > best
+    }
+
+    /// Схожі вправи з бібліотеки: ті самі основні м'язи, потім допоміжні та група.
+    func alternatives(for exercise: Exercise, limit: Int = 8) -> [Exercise] {
+        let guide = ExerciseGuides.guide(for: exercise.id)
+        let primary = Set(guide?.primary ?? [])
+        let secondary = Set(guide?.secondary ?? [])
+        let scored: [(Exercise, Int)] = allExercises.compactMap { candidate -> (Exercise, Int)? in
+            guard candidate.id != exercise.id else { return nil }
+            var score = 0
+            if let other = ExerciseGuides.guide(for: candidate.id) {
+                score += 3 * primary.intersection(other.primary).count
+                score += secondary.intersection(other.primary).count + primary.intersection(other.secondary).count
+            }
+            if candidate.muscle == exercise.muscle { score += 2 }
+            return score > 0 ? (candidate, score) : nil
+        }
+        return scored
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name < $1.0.name }
+            .prefix(limit)
+            .map { $0.0 }
+    }
+
+    /// Замінює вправу в дні програми (зберігає підходи й повтори).
+    func replaceInProgram(programId: UUID, dayId: UUID, plannedId: UUID, with exerciseId: String) {
+        guard let p = data.programs.firstIndex(where: { $0.id == programId }),
+              let d = data.programs[p].days.firstIndex(where: { $0.id == dayId }),
+              let e = data.programs[p].days[d].exercises.firstIndex(where: { $0.id == plannedId }) else { return }
+        data.programs[p].days[d].exercises[e].exerciseId = exerciseId
+    }
+
+    /// Застосовує заміну з чату до активної програми. Повертає false, якщо вправу не знайдено.
+    @discardableResult
+    func applyReplacement(_ replacement: ProposedReplacement) -> Bool {
+        guard let program = activeProgram,
+              let p = data.programs.firstIndex(where: { $0.id == program.id }) else { return false }
+        let dayTarget = AppStore.normalize(replacement.dayName)
+        let oldTarget = AppStore.normalize(replacement.oldExercise)
+
+        func matches(_ planned: PlannedExercise) -> Bool {
+            let name = AppStore.normalize(exerciseName(planned.exerciseId))
+            return name == oldTarget || name.contains(oldTarget) || oldTarget.contains(name)
+        }
+
+        var dayIndices = Array(data.programs[p].days.indices)
+        if let exact = data.programs[p].days.firstIndex(where: { AppStore.normalize($0.name) == dayTarget }) {
+            dayIndices = [exact] + dayIndices.filter { $0 != exact }
+        }
+        for d in dayIndices {
+            if let e = data.programs[p].days[d].exercises.firstIndex(where: matches) {
+                let newId = resolveExercise(named: replacement.newExercise)
+                let low = max(1, replacement.repsMin)
+                data.programs[p].days[d].exercises[e].exerciseId = newId
+                data.programs[p].days[d].exercises[e].sets = min(max(1, replacement.sets), 10)
+                data.programs[p].days[d].exercises[e].repsMin = low
+                data.programs[p].days[d].exercises[e].repsMax = max(low, replacement.repsMax)
+                data.programs[p].days[d].exercises[e].restSec = max(15, replacement.restSec)
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Контекст для ШІ

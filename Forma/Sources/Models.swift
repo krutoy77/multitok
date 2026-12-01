@@ -163,6 +163,24 @@ struct FoodItem: Codable, Identifiable, Hashable {
     }
 }
 
+/// Оцінка страви чи продукту від ШІ: бал, плюси й мінуси.
+struct FoodRating: Codable, Hashable {
+    var score: Int
+    var verdict: String
+    var pros: [String]
+    var cons: [String]
+    var tip: String
+
+    var scoreTitle: String {
+        switch score {
+        case 8...: return "Чудовий вибір"
+        case 6...7: return "Непогано"
+        case 4...5: return "Так собі"
+        default: return "Краще обмежити"
+        }
+    }
+}
+
 /// Запис у щоденнику: знімок харчової цінності на момент додавання.
 struct DiaryEntry: Codable, Identifiable, Hashable {
     var id = UUID()
@@ -174,6 +192,7 @@ struct DiaryEntry: Codable, Identifiable, Hashable {
     var createdAt = Date()
     /// «Швидке додавання»: per100 тут — уже готові значення на всю порцію, грами не показуємо.
     var quick: Bool? = nil
+    var rating: FoodRating? = nil
 
     var total: Nutrients { per100.scaled(grams / 100) }
     var isQuick: Bool { quick ?? false }
@@ -437,6 +456,10 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
     var finishedAt: Date? = nil
     var title: String
     var exercises: [SessionExercise]
+    /// Записи з екрана вправи без повного тренування.
+    var quickLog: Bool? = nil
+
+    var isQuickLog: Bool { quickLog ?? false }
 
     var volume: Double {
         exercises.reduce(0) { sum, ex in
