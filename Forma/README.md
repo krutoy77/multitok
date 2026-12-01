@@ -34,6 +34,37 @@
 
 Без ключа працює все, крім помічника та оцінки страв за фото / описом.
 
+## Акаунт і синхронізація між пристроями
+
+Синхронізація працює через ваш власний безкоштовний проєкт Supabase (iCloud недоступний для застосунків,
+встановлених через Sideloadly з безкоштовним Apple ID).
+
+1. Зареєструйтесь на https://supabase.com і створіть проєкт (New project, регіон — найближчий).
+2. **SQL Editor → New query**, вставте SQL нижче (у застосунку є кнопка «Скопіювати SQL») → **Run**.
+3. (Необов'язково) **Authentication → Sign In / Providers → Email**: вимкніть *Confirm email*, щоб входити без листа.
+4. **Project Settings → API Keys**: скопіюйте *Project URL* і *publishable (anon) key*.
+5. У Forma: **Профіль → Акаунт** → вставте URL і ключ → зареєструйтесь поштою й паролем.
+6. На другому пристрої: ті самі URL і ключ → «Вхід» з тією ж поштою.
+7. Після реєстрації можна вимкнути реєстрацію нових користувачів (Authentication → Sign In / Providers → *Allow new users to sign up*).
+
+```sql
+create table if not exists public.forma_sync (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  data jsonb not null,
+  version bigint not null default 1,
+  updated_at timestamptz not null default now()
+);
+alter table public.forma_sync enable row level security;
+grant select, insert, update, delete on public.forma_sync to authenticated;
+create policy "forma own select" on public.forma_sync for select to authenticated using ((select auth.uid()) = user_id);
+create policy "forma own insert" on public.forma_sync for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "forma own update" on public.forma_sync for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "forma own delete" on public.forma_sync for delete to authenticated using ((select auth.uid()) = user_id);
+```
+
+Синхронізуються щоденник, вага, програми, тренування, свої продукти й вправи, профіль. Записи зливаються
+поштучно (зміни з обох пристроїв зберігаються), видалення теж синхронізуються. Ключ ШІ й чат — окремо на кожному пристрої.
+
 ## Збірка та встановлення
 
 Збирає GitHub Actions: вкладка **Actions → Build Forma IPA → останній запуск → Artifacts → Forma-ipa**

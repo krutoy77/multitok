@@ -485,7 +485,7 @@ struct ExercisePoint: Identifiable {
 
 // MARK: - Усі дані застосунку
 
-struct AppData: Codable {
+struct AppData: Codable, Equatable {
     var profile = Profile()
     var diary: [DiaryEntry] = []
     var customFoods: [FoodItem] = []

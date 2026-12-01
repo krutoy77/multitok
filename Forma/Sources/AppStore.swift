@@ -33,13 +33,30 @@ final class AppStore: ObservableObject {
     }
 
     private let fileURL: URL
+    private let metaURL: URL
     private var saveTask: Task<Void, Never>?
+    /// Мітки змін для синхронізації між пристроями.
+    private(set) var meta: SyncMeta
+    /// Дані на момент останнього проставлення міток.
+    private var lastStamped: AppData
+    /// Викликається, коли користувач щось змінив (для синхронізації).
+    var onLocalChange: (() -> Void)?
 
     init() {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let url = dir.appendingPathComponent("forma-data.json")
+        let metaFile = dir.appendingPathComponent("forma-sync-meta.json")
         fileURL = url
-        data = AppStore.load(from: url)
+        metaURL = metaFile
+        let loaded = AppStore.load(from: url)
+        data = loaded
+        lastStamped = loaded
+        if let raw = try? Data(contentsOf: metaFile),
+           let savedMeta = try? AppStore.makeDecoder().decode(SyncMeta.self, from: raw) {
+            meta = savedMeta
+        } else {
+            meta = SyncMeta()
+        }
     }
 
     // MARK: - Збереження
@@ -81,11 +98,54 @@ final class AppStore: ObservableObject {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
+        let changed = stampChanges()
         do {
             let raw = try AppStore.makeEncoder().encode(data)
             try raw.write(to: fileURL, options: .atomic)
+            let metaRaw = try AppStore.makeEncoder().encode(meta)
+            try metaRaw.write(to: metaURL, options: .atomic)
         } catch {
             print("Forma: не вдалося зберегти дані: \(error)")
+        }
+        if changed { onLocalChange?() }
+    }
+
+    // MARK: - Синхронізація
+
+    /// Проставляє мітки часу для змінених і видалених записів. Повертає true, якщо щось змінилось.
+    @discardableResult
+    private func stampChanges() -> Bool {
+        guard lastStamped != data else { return false }
+        let now = Date()
+        let old = lastStamped
+        var m = meta
+        SyncEngine.stamp(old.diary, data.diary, kind: "diary", now: now, meta: &m)
+        SyncEngine.stamp(old.customFoods, data.customFoods, kind: "food", now: now, meta: &m)
+        SyncEngine.stamp(old.weights, data.weights, kind: "weight", now: now, meta: &m)
+        SyncEngine.stamp(old.customExercises, data.customExercises, kind: "exercise", now: now, meta: &m)
+        SyncEngine.stamp(old.programs, data.programs, kind: "program", now: now, meta: &m)
+        SyncEngine.stamp(old.sessions, data.sessions, kind: "session", now: now, meta: &m)
+        if old.profile != data.profile { m.stamps["profile"] = now }
+        if old.activeProgramId != data.activeProgramId { m.stamps["activeProgram"] = now }
+        if old.activeSessionId != data.activeSessionId { m.stamps["activeSession"] = now }
+        meta = m
+        lastStamped = data
+        return true
+    }
+
+    func syncPayload() -> SyncPayload {
+        SyncPayload(data: data, stamps: meta.stamps, tombstones: meta.tombstones)
+    }
+
+    /// Застосовує злиті дані з сервера, не позначаючи їх як нові локальні зміни.
+    func applySynced(_ payload: SyncPayload) {
+        meta = SyncMeta(stamps: payload.stamps, tombstones: payload.tombstones)
+        lastStamped = payload.data
+        if data != payload.data {
+            data = payload.data
+        }
+        if let metaRaw = try? AppStore.makeEncoder().encode(meta) {
+            try? metaRaw.write(to: metaURL, options: .atomic)
         }
     }
 

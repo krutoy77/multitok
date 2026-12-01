@@ -2,14 +2,22 @@ import SwiftUI
 
 @main
 struct FormaApp: App {
-    @StateObject var store = AppStore()
+    @StateObject var store: AppStore
+    @StateObject var sync: SyncService
     @StateObject var chat = ChatStore()
     @StateObject var router = AppRouter()
+
+    init() {
+        let store = AppStore()
+        _store = StateObject(wrappedValue: store)
+        _sync = StateObject(wrappedValue: SyncService(store: store))
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .environmentObject(sync)
                 .environmentObject(chat)
                 .environmentObject(router)
                 .tint(.green)
@@ -20,6 +28,7 @@ struct FormaApp: App {
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var router: AppRouter
+    @EnvironmentObject var sync: SyncService
     @Environment(\.scenePhase) var scenePhase
 
     var body: some View {
@@ -42,7 +51,12 @@ struct RootView: View {
         }
         .minimizingTabBar()
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { store.saveNow() }
+            if phase == .active {
+                Task { await sync.syncNow() }
+            } else {
+                store.saveNow()
+            }
         }
+        .task { await sync.syncNow() }
     }
 }

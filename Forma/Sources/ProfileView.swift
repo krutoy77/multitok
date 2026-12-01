@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ProfileView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var router: AppRouter
+    @EnvironmentObject var sync: SyncService
     @AppStorage(AIModel.storageKey) var modelRaw = AIModel.opus.rawValue
     @State var apiKeyInput = ""
     @State var showAddWeight = false
@@ -19,6 +20,7 @@ struct ProfileView: View {
     var body: some View {
         NavigationStack {
             Form {
+                accountSection
                 personalSection
                 goalsSection
                 aiSection
@@ -46,9 +48,40 @@ struct ProfileView: View {
             } message: {
                 Text(message ?? "")
             }
-            .confirmationDialog("Видалити всі дані? Це не можна скасувати.", isPresented: $showReset, titleVisibility: .visible) {
+            .confirmationDialog(sync.isSignedIn ? "Видалити всі дані? Вони зникнуть і на інших пристроях цього акаунта." : "Видалити всі дані? Це не можна скасувати.",
+                                isPresented: $showReset, titleVisibility: .visible) {
                 Button("Видалити все", role: .destructive) { store.resetAll() }
             }
+        }
+    }
+
+    // MARK: Акаунт
+
+    private var accountSection: some View {
+        Section {
+            NavigationLink {
+                AccountView()
+            } label: {
+                HStack(spacing: 12) {
+                    IconBadge(systemImage: sync.isSignedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle",
+                              color: sync.isSignedIn ? Theme.green : .gray, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sync.email ?? "Увійти в акаунт").font(.headline)
+                        Text(sync.isSignedIn ? syncLine : "Синхронізація між пристроями")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var syncLine: String {
+        switch sync.status {
+        case .syncing: return "Синхронізую…"
+        case .done(let date): return "Синхронізовано " + date.formatted(.relative(presentation: .named).locale(Locale(identifier: "uk_UA")))
+        case .failed: return "Помилка синхронізації — відкрийте для деталей"
+        case .idle: return "Синхронізація увімкнена"
         }
     }
 
