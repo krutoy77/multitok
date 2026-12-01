@@ -14,39 +14,21 @@ struct WorkoutHomeView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let active = store.activeSession {
-                    Section("Тренування триває") {
-                        Button {
-                            presented = SessionRef(id: active.id)
-                        } label: {
-                            Label("Продовжити: \(active.title)", systemImage: "play.circle.fill")
-                                .font(.headline)
-                        }
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let active = store.activeSession {
+                        activeCard(active)
                     }
+                    programBlock
+                    actionsRow
+                    historyBlock
+                    moreBlock
                 }
-                programSection
-                Section {
-                    Button {
-                        let session = store.startSession(day: nil)
-                        presented = SessionRef(id: session.id)
-                    } label: {
-                        Label("Вільне тренування", systemImage: "plus.circle")
-                    }
-                    .disabled(store.activeSession != nil)
-                    Button {
-                        router.ask("Подивись на мою програму та останні тренування. Що варто змінити, щоб прогресувати? Якщо потрібні зміни — запропонуй оновлену програму.")
-                    } label: {
-                        Label("Порада від помічника щодо програми", systemImage: "sparkles")
-                    }
-                }
-                historySection
-                Section("Інше") {
-                    NavigationLink { ProgramsListView() } label: { Label("Мої програми", systemImage: "list.bullet.rectangle") }
-                    NavigationLink { ExerciseLibraryView() } label: { Label("Бібліотека вправ і тренажерів", systemImage: "dumbbell") }
-                    NavigationLink { TipsView() } label: { Label("Базові поради з тренувань", systemImage: "lightbulb") }
-                }
+                .padding(.horizontal)
+                .padding(.bottom, 30)
+                .animation(.snappy, value: store.activeSession?.id)
             }
+            .background(AppBackground())
             .navigationTitle("Тренування")
             .fullScreenCover(item: $presented) { ref in
                 if let session = store.session(ref.id) {
@@ -58,69 +40,230 @@ struct WorkoutHomeView: View {
         }
     }
 
-    @ViewBuilder
-    private var programSection: some View {
-        if let program = store.activeProgram {
-            Section {
-                ForEach(program.days) { day in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(day.name).font(.headline)
-                            Text(day.exercises.map { store.exerciseName($0.exerciseId) }.joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        Button("Почати") {
-                            let session = store.startSession(day: day)
-                            presented = SessionRef(id: session.id)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(store.activeSession != nil)
+    private func start(_ day: ProgramDay?) {
+        let session = store.startSession(day: day)
+        presented = SessionRef(id: session.id)
+    }
+
+    private func activeCard(_ active: WorkoutSession) -> some View {
+        Button {
+            presented = SessionRef(id: active.id)
+        } label: {
+            HStack(spacing: 14) {
+                IconBadge(systemImage: "figure.strengthtraining.traditional", color: .red, size: 46)
+                    .symbolEffect(.pulse)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Тренування триває").font(.caption.weight(.semibold)).foregroundStyle(Color.red)
+                    Text(active.title).font(.headline)
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(Fmt.duration(context.date.timeIntervalSince(active.startedAt)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 2)
                 }
-            } header: {
-                Text("Програма: \(program.name)")
-            } footer: {
-                if !program.notes.isEmpty { Text(program.notes) }
+                Spacer()
+                Image(systemName: "play.fill").font(.title3).foregroundStyle(Color.red)
+            }
+            .padding(16)
+            .glassCard(tint: .red)
+        }
+        .buttonStyle(.plain)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    @ViewBuilder
+    private var programBlock: some View {
+        if let program = store.activeProgram {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: program.name, systemImage: "list.bullet.rectangle.portrait")
+                if !program.notes.isEmpty {
+                    Text(program.notes)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
+                ForEach(program.days) { day in
+                    ProgramDayCard(day: day, disabled: store.activeSession != nil) { start(day) }
+                        .cardScrollEffect()
+                }
             }
         } else {
-            Section("Програма тренувань") {
-                Text("Ще немає програми. Виберіть шаблон, складіть свою або попросіть помічника.")
-                    .foregroundStyle(.secondary)
-                NavigationLink { ProgramTemplatesView() } label: {
-                    Label("Вибрати шаблон", systemImage: "square.grid.2x2")
+            emptyProgramCard
+        }
+    }
+
+    private var emptyProgramCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                IconBadge(systemImage: "dumbbell.fill", color: Theme.green, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ще немає програми").font(.headline)
+                    Text("Виберіть шаблон, складіть свою або попросіть помічника.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
+            }
+            NavigationLink {
+                ProgramTemplatesView()
+            } label: {
+                Label("Вибрати шаблон", systemImage: "square.grid.2x2").frame(maxWidth: .infinity)
+            }
+            .primaryButton()
+            HStack {
                 NavigationLink {
                     ProgramEditorView(program: WorkoutProgram(name: "Моя програма", days: [ProgramDay(name: "День 1", exercises: [])]), isNew: true)
                 } label: {
-                    Label("Скласти свою", systemImage: "square.and.pencil")
+                    Label("Своя", systemImage: "square.and.pencil").frame(maxWidth: .infinity)
                 }
+                .secondaryButton()
                 Button {
                     router.ask("Склади мені програму тренувань у залі під мою ціль і профіль. Спершу уточни, якщо чогось не вистачає: скільки днів на тиждень, досвід, травми, обладнання.")
                 } label: {
-                    Label("Попросити помічника скласти", systemImage: "sparkles")
+                    Label("Помічник", systemImage: "sparkles").frame(maxWidth: .infinity)
+                }
+                .secondaryButton()
+            }
+        }
+        .padding(16)
+        .glassCard()
+    }
+
+    private var actionsRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                start(nil)
+            } label: {
+                tile("Вільне тренування", "plus.circle.fill")
+            }
+            .buttonStyle(.plain)
+            .disabled(store.activeSession != nil)
+            Button {
+                router.ask("Подивись на мою програму та останні тренування. Що варто змінити, щоб прогресувати? Якщо потрібні зміни — запропонуй оновлену програму.")
+            } label: {
+                tile("Порада помічника", "sparkles")
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(Theme.green)
+    }
+
+    private func tile(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon).font(.title2)
+            Text(title).font(.caption.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .glassCard(cornerRadius: 20)
+    }
+
+    @ViewBuilder
+    private var historyBlock: some View {
+        let sessions = store.finishedSessions
+        if !sessions.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(title: "Історія", systemImage: "clock.arrow.circlepath")
+                ForEach(Array(sessions.prefix(5))) { session in
+                    NavigationLink {
+                        SessionDetailView(sessionId: session.id)
+                    } label: {
+                        SessionRow(session: session)
+                            .padding(14)
+                            .glassCard(cornerRadius: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .cardScrollEffect()
+                }
+                if sessions.count > 5 {
+                    NavigationLink {
+                        HistoryListView()
+                    } label: {
+                        Text("Уся історія (\(sessions.count))").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
+                    }
+                    .secondaryButton()
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var historySection: some View {
-        let sessions = store.finishedSessions
-        Section("Історія") {
-            if sessions.isEmpty {
-                Text("Тут з'являться завершені тренування.").foregroundStyle(.secondary)
+    private var moreBlock: some View {
+        VStack(spacing: 0) {
+            moreRow("Мої програми", "list.bullet.rectangle", .blue) { ProgramsListView() }
+            Divider().padding(.leading, 62)
+            moreRow("Бібліотека вправ і тренажерів", "dumbbell.fill", .orange) { ExerciseLibraryView() }
+            Divider().padding(.leading, 62)
+            moreRow("Базові поради з тренувань", "lightbulb.fill", .yellow) { TipsView() }
+        }
+        .glassCard()
+    }
+
+    private func moreRow<Destination: View>(_ title: String, _ icon: String, _ color: Color,
+                                            @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 12) {
+                IconBadge(systemImage: icon, color: color, size: 34)
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            ForEach(Array(sessions.prefix(10))) { session in
-                NavigationLink { SessionDetailView(sessionId: session.id) } label: { SessionRow(session: session) }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ProgramDayCard: View {
+    @EnvironmentObject var store: AppStore
+    let day: ProgramDay
+    let disabled: Bool
+    var onStart: () -> Void
+
+    private var estimatedMinutes: Int {
+        day.exercises.reduce(0) { $0 + $1.sets * (40 + $1.restSec) } / 60
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(day.name).font(.title3.weight(.bold))
+                    Text("\(day.exercises.count) вправ · ~\(estimatedMinutes) хв")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(action: onStart) {
+                    Label("Почати", systemImage: "play.fill").font(.subheadline.weight(.semibold))
+                }
+                .primaryButton()
+                .disabled(disabled)
             }
-            if sessions.count > 10 {
-                NavigationLink("Уся історія (\(sessions.count))") { HistoryListView() }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(day.exercises) { planned in
+                        let exercise = store.exercise(planned.exerciseId)
+                        VStack(alignment: .leading, spacing: 4) {
+                            ExerciseThumb(exercise: exercise, width: 100, height: 74)
+                            Text(exercise.name)
+                                .font(.caption2)
+                                .lineLimit(2)
+                                .frame(width: 100, alignment: .leading)
+                            Text("\(planned.sets)×\(planned.repsText)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
         }
+        .padding(16)
+        .glassCard()
     }
 }
 
@@ -129,24 +272,27 @@ struct SessionRow: View {
     let session: WorkoutSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(session.title).font(.headline)
-                Spacer()
-                Text(DayKey.pretty(session.day)).font(.caption).foregroundStyle(.secondary)
-            }
-            Text(session.exercises.map { store.exerciseName($0.exerciseId) }.joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            HStack(spacing: 12) {
-                if let duration = session.duration {
-                    Label(Fmt.duration(duration), systemImage: "clock")
+        HStack(spacing: 12) {
+            IconBadge(systemImage: "checkmark", color: Theme.green, size: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(session.title).font(.headline)
+                    Spacer()
+                    Text(DayKey.pretty(session.day)).font(.caption).foregroundStyle(.secondary)
                 }
-                Label("\(Fmt.int(session.volume)) кг тоннаж", systemImage: "scalemass")
+                Text(session.exercises.map { store.exerciseName($0.exerciseId) }.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                HStack(spacing: 12) {
+                    if let duration = session.duration {
+                        Label(Fmt.duration(duration), systemImage: "clock")
+                    }
+                    Label("\(Fmt.int(session.volume)) кг", systemImage: "scalemass")
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
         }
     }
 }
@@ -160,6 +306,7 @@ struct WorkoutEditorView: View {
     @State var showPicker = false
     @State var showFinish = false
     @State var restEnd: Date? = nil
+    @State var restTotal = 90
     @State var infoExercise: Exercise? = nil
     let isActive: Bool
 
@@ -192,7 +339,12 @@ struct WorkoutEditorView: View {
                         hint: store.progressionAdvice(exerciseId: exercise.exerciseId, repsMin: exercise.repsMin,
                                                       repsMax: exercise.repsMax, excluding: session.id),
                         onSetDone: { rest in
-                            if isActive { restEnd = Date().addingTimeInterval(TimeInterval(rest)) }
+                            if isActive {
+                                withAnimation(.snappy) {
+                                    restTotal = rest
+                                    restEnd = Date().addingTimeInterval(TimeInterval(rest))
+                                }
+                            }
                         },
                         onInfo: { infoExercise = store.exercise(exercise.exerciseId) },
                         onRemove: {
@@ -220,9 +372,13 @@ struct WorkoutEditorView: View {
             }
             .safeAreaInset(edge: .top) {
                 if let end = restEnd {
-                    RestBanner(end: end) { restEnd = nil }
+                    RestBanner(end: end, total: restTotal) {
+                        withAnimation(.snappy) { restEnd = nil }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
+            .appBackground()
             .navigationTitle(isActive ? "Тренування" : "Редагування")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -337,7 +493,11 @@ struct ExerciseSessionSection: View {
             }
             .font(.subheadline)
         } header: {
-            HStack {
+            HStack(spacing: 10) {
+                Button(action: onInfo) {
+                    ExerciseThumb(exercise: info, width: 48, height: 36)
+                }
+                .buttonStyle(.plain)
                 Text(info.name)
                     .font(.headline)
                     .foregroundStyle(.primary)
@@ -375,44 +535,64 @@ struct SetRow: View {
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
                 .frame(maxWidth: .infinity)
             Button {
-                set.done.toggle()
-                if set.done {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    onDone()
-                }
+                withAnimation(.snappy) { set.done.toggle() }
+                if set.done { onDone() }
             } label: {
                 Image(systemName: set.done ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(set.done ? Color.green : Color.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: set.done)
             }
             .buttonStyle(.borderless)
             .frame(width: 40)
+            .sensoryFeedback(.impact(weight: .light), trigger: set.done)
         }
-        .listRowBackground(set.done ? Color.green.opacity(0.1) : nil)
+        .listRowBackground(set.done ? Color.green.opacity(0.12) : nil)
     }
 }
 
 struct RestBanner: View {
     let end: Date
+    let total: Int
     var onClose: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let remaining = max(0, Int(end.timeIntervalSince(context.date).rounded(.up)))
-            HStack(spacing: 10) {
-                Image(systemName: remaining > 0 ? "timer" : "bell.fill")
-                Text(remaining > 0 ? "Відпочинок \(remaining / 60):\(String(format: "%02d", remaining % 60))" : "Відпочинок завершено — наступний підхід!")
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
+            let fraction = total > 0 ? Double(remaining) / Double(total) : 0
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.1), lineWidth: 5)
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(remaining > 0 ? Theme.green : Color.orange, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 1), value: remaining)
+                    Image(systemName: remaining > 0 ? "timer" : "bell.fill")
+                        .font(.caption.weight(.bold))
+                        .symbolEffect(.bounce, value: remaining == 0)
+                }
+                .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(remaining > 0 ? "Відпочинок" : "Час наступного підходу!")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(remaining > 0 ? "\(remaining / 60):\(String(format: "%02d", remaining % 60))" : "Поїхали!")
+                        .font(.title3.weight(.bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(.snappy, value: remaining)
+                }
                 Spacer()
                 Button(remaining > 0 ? "Пропустити" : "OK", action: onClose)
-                    .font(.subheadline)
+                    .secondaryButton()
             }
             .padding(12)
-            .background(remaining > 0 ? Color.blue.opacity(0.15) : Color.green.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
-            .background(.bar, in: RoundedRectangle(cornerRadius: 12))
+            .glassCard(cornerRadius: 24, tint: remaining > 0 ? nil : Theme.green)
             .padding(.horizontal)
             .padding(.top, 4)
+            .sensoryFeedback(.warning, trigger: remaining == 0) { _, isZero in isZero }
         }
     }
 }
@@ -446,6 +626,7 @@ struct ExercisePickerView: View {
                 }
             }
             .searchable(text: $query, prompt: "Пошук вправи")
+            .appBackground()
             .navigationTitle("Вибір вправи")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -500,11 +681,14 @@ struct ExerciseRow: View {
     let exercise: Exercise
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(exercise.name).foregroundStyle(.primary)
-            Text(exercise.equipment.title + (exercise.isCustom ? " · своя" : ""))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            ExerciseThumb(exercise: exercise)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(exercise.name).foregroundStyle(.primary)
+                Text(exercise.equipment.title + (exercise.isCustom ? " · своя" : ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -534,6 +718,7 @@ struct NewExerciseView: View {
                     TextField("Напр.: сидіння на 4, спинка на 2", text: $tip, axis: .vertical)
                 }
             }
+            .appBackground()
             .navigationTitle("Нова вправа")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -577,6 +762,7 @@ struct ExerciseLibraryView: View {
             }
         }
         .searchable(text: $query, prompt: "Пошук вправи")
+        .appBackground()
         .navigationTitle("Вправи")
         .sheet(isPresented: $showNew) {
             NewExerciseView { _ in }
@@ -596,6 +782,15 @@ struct ExerciseDetailView: View {
     var body: some View {
         let history = store.history(of: exercise.id)
         List {
+            Section {
+                ExerciseDemo(exercise: exercise)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            } footer: {
+                if ExerciseArt.hasArt(exercise.id) {
+                    Text("Торкніться фото, щоб зупинити або продовжити анімацію. Фото: Free Exercise DB (суспільне надбання).")
+                }
+            }
             Section {
                 LabeledContent("М'язи", value: exercise.muscle.title)
                 LabeledContent("Обладнання", value: exercise.equipment.title)
@@ -656,6 +851,7 @@ struct ExerciseDetailView: View {
                 }
             }
         }
+        .appBackground()
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -760,6 +956,7 @@ struct ProgramsListView: View {
                 }
             }
         }
+        .appBackground()
         .navigationTitle("Програми")
     }
 }
@@ -794,6 +991,7 @@ struct ProgramTemplatesView: View {
                 }
             }
         }
+        .appBackground()
         .navigationTitle("Шаблони")
     }
 }
@@ -824,11 +1022,14 @@ struct ProgramEditorView: View {
                         NavigationLink {
                             PlannedExerciseEditor(planned: $planned, name: store.exerciseName(planned.exerciseId))
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(store.exerciseName(planned.exerciseId))
-                                Text("\(planned.sets) × \(planned.repsText) · відпочинок \(planned.restSec) с")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                ExerciseThumb(exercise: store.exercise(planned.exerciseId), width: 48, height: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(store.exerciseName(planned.exerciseId))
+                                    Text("\(planned.sets) × \(planned.repsText) · відпочинок \(planned.restSec) с")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -868,6 +1069,7 @@ struct ProgramEditorView: View {
                 }
             }
         }
+        .appBackground()
         .navigationTitle(isNew ? "Нова програма" : "Редагування")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -913,6 +1115,7 @@ struct PlannedExerciseEditor: View {
                 TextField("Напр.: темп 3-1-1, сидіння на 4", text: $planned.note, axis: .vertical)
             }
         }
+        .appBackground()
         .navigationTitle("Вправа в програмі")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: planned.repsMin) { _, newValue in
@@ -962,6 +1165,7 @@ struct SessionDetailView: View {
                         }
                     }
                 }
+                .appBackground()
                 .navigationTitle(session.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -998,6 +1202,7 @@ struct HistoryListView: View {
                 ids.forEach { store.deleteSession(id: $0) }
             }
         }
+        .appBackground()
         .navigationTitle("Історія")
     }
 }
@@ -1043,6 +1248,7 @@ struct TipsView: View {
                 }
             }
         }
+        .appBackground()
         .navigationTitle("Поради")
     }
 }

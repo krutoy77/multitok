@@ -93,18 +93,54 @@ struct ProposedFood: Codable, Hashable {
 // MARK: - JSON
 
 enum JSONTools {
+    /// Розбирає JSON із тексту. Якщо модель обгорнула його в ```json … ```, бере від першої { або [ до останньої } або ].
     static func parse(_ text: String) -> Any? {
-        guard let data = text.data(using: .utf8) else { return nil }
+        var body = text.trimmed
+        if let start = body.firstIndex(where: { $0 == "{" || $0 == "[" }),
+           let end = body.lastIndex(where: { $0 == "}" || $0 == "]" }),
+           start <= end {
+            body = String(body[start...end])
+        }
+        guard let data = body.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
 
-    /// Розбирає JSON від моделі (snake_case → camelCase) у потрібну структуру.
+    /// snake_case → camelCase: «kcal_per_100g» → «kcalPer100g».
+    /// (Стандартний .convertFromSnakeCase робить «kcalPer100G», і поля не знаходяться.)
+    static func camelKey(_ key: String) -> String {
+        let parts = key.split(separator: "_", omittingEmptySubsequences: true)
+        guard let first = parts.first, parts.count > 1 else { return key }
+        let rest = parts.dropFirst().map { part -> String in
+            part.prefix(1).uppercased() + part.dropFirst()
+        }
+        return String(first) + rest.joined()
+    }
+
+    static func camelize(_ object: Any) -> Any {
+        if let dict = object as? [String: Any] {
+            var result: [String: Any] = [:]
+            for (key, value) in dict {
+                result[camelKey(key)] = camelize(value)
+            }
+            return result
+        }
+        if let array = object as? [Any] {
+            return array.map { camelize($0) }
+        }
+        return object
+    }
+
+    /// Розбирає JSON від моделі у потрібну структуру.
     static func decode<T: Decodable>(_ type: T.Type, from object: Any) -> T? {
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(type, from: data)
+        let converted = camelize(object)
+        guard JSONSerialization.isValidJSONObject(converted),
+              let data = try? JSONSerialization.data(withJSONObject: converted) else { return nil }
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            print("Forma: не вдалося розібрати \(T.self): \(error)")
+            return nil
+        }
     }
 }
 
@@ -310,10 +346,13 @@ enum Claude {
             throw AIError("Запит відхилено. Спробуйте інше фото або опис.")
         }
         let raw = text(of: blocks(response))
-        guard let object = JSONTools.parse(raw), let analysis = JSONTools.decode(FoodAnalysis.self, from: object) else {
-            throw AIError("Не вдалося розібрати відповідь ШІ. Спробуйте ще раз.")
+        if let object = JSONTools.parse(raw), let analysis = JSONTools.decode(FoodAnalysis.self, from: object) {
+            return analysis
         }
-        return analysis
+        if (response["stop_reason"] as? String) == "max_tokens" {
+            throw AIError("Відповідь ШІ обрізалась. Спробуйте ще раз або додайте короткий опис страви.")
+        }
+        throw AIError("Не вдалося розібрати відповідь ШІ. Спробуйте ще раз.")
     }
 
     // MARK: Перевірка ключа

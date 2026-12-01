@@ -51,7 +51,11 @@ struct FoodAIView: View {
                 } label: {
                     HStack {
                         Spacer()
-                        if isAnalyzing { ProgressView().padding(.trailing, 6) }
+                        if isAnalyzing {
+                            ProgressView().padding(.trailing, 6)
+                        } else {
+                            Image(systemName: "sparkles").symbolEffect(.pulse, isActive: image != nil || !note.trimmed.isEmpty)
+                        }
                         Text(isAnalyzing ? "Аналізую…" : "Оцінити КБЖУ").bold()
                         Spacer()
                     }
@@ -75,6 +79,10 @@ struct FoodAIView: View {
         }
         .navigationTitle("Фото та ШІ")
         .navigationBarTitleDisplayMode(.inline)
+        .appBackground()
+        .animation(.snappy, value: items.count)
+        .animation(.snappy, value: image != nil)
+        .sensoryFeedback(.success, trigger: items.count) { old, new in old == 0 && new > 0 }
         .keyboardDoneButton()
         .onChange(of: photoItem) { _, newItem in
             guard let newItem else { return }
@@ -100,7 +108,11 @@ struct FoodAIView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: 260)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        if isAnalyzing { ScanningOverlay() }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .transition(.scale(scale: 0.95).combined(with: .opacity))
             }
             HStack(spacing: 12) {
                 Button {

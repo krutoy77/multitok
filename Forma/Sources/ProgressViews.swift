@@ -8,19 +8,26 @@ struct ProgressHomeView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                weightSection
-                nutritionSection
-                strengthSection
-                workoutStatsSection
-                Section {
+            ScrollView {
+                VStack(spacing: 16) {
+                    weightCard.cardScrollEffect()
+                    nutritionCard.cardScrollEffect()
+                    statsRow
+                    strengthCard.cardScrollEffect()
                     Button {
                         router.ask("Проаналізуй мій прогрес: вагу, харчування за останній тиждень і тренування. Що йде добре, а що варто змінити?")
                     } label: {
                         Label("Розбір прогресу від помічника", systemImage: "sparkles")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
                     }
+                    .primaryButton()
                 }
+                .padding(.horizontal)
+                .padding(.bottom, 30)
             }
+            .background(AppBackground())
             .navigationTitle("Прогрес")
             .sheet(isPresented: $showAddWeight) {
                 AddWeightSheet()
@@ -32,104 +39,161 @@ struct ProgressHomeView: View {
 
     // MARK: Вага
 
-    private var weightSection: some View {
-        let weights = store.sortedWeights
-        let recent = weights.filter { $0.day >= DayKey.shift(DayKey.today, days: -60) }
-        return Section {
+    private var weightCard: some View {
+        let recent = store.sortedWeights.filter { $0.day >= DayKey.shift(DayKey.today, days: -60) }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                IconBadge(systemImage: "scalemass.fill", color: .blue, size: 34)
+                Text("Вага").font(.headline)
+                Spacer()
+                Button {
+                    showAddWeight = true
+                } label: {
+                    Image(systemName: "plus").font(.headline).frame(width: 28, height: 28)
+                }
+                .secondaryButton()
+                .buttonBorderShape(.circle)
+            }
             if let current = store.currentWeight {
                 NavigationLink {
                     WeightView()
                 } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text("\(Fmt.one(current)) кг").font(.title2.bold()).monospacedDigit()
+                            Text("\(Fmt.one(current)) кг")
+                                .font(.system(size: 34, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .contentTransition(.numericText(value: current))
+                                .animation(.snappy, value: current)
                             if let change = store.weightChange(days: 30) {
                                 Text(ProgressHomeView.signed(change) + " кг за 30 днів")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.blue.opacity(0.12), in: Capsule())
                             }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }
                         if recent.count >= 2 {
                             WeightChart(entries: recent, target: nil)
-                                .frame(height: 110)
+                                .frame(height: 120)
                         }
                     }
                 }
+                .buttonStyle(.plain)
             } else {
                 Text("Додайте вагу, щоб бачити динаміку і точну норму калорій.")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Button {
-                showAddWeight = true
-            } label: {
-                Label("Записати вагу", systemImage: "scalemass")
-            }
-        } header: {
-            Text("Вага")
         }
+        .padding(16)
+        .glassCard()
     }
 
     // MARK: Харчування
 
-    private var nutritionSection: some View {
+    private var nutritionCard: some View {
         let days = (0..<7).reversed().map { DayKey.shift(DayKey.today, days: -$0) }
         let points = days.map { DayPoint(day: $0, totals: store.totals(day: $0)) }
         let logged = points.filter { $0.totals.kcal > 0 }
         let goal = store.goals
-        return Section {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                IconBadge(systemImage: "flame.fill", color: .orange, size: 34)
+                Text("Калорії за 7 днів").font(.headline)
+                Spacer()
+            }
             NutritionWeekChart(points: points, goal: goal.kcal)
                 .frame(height: 170)
-                .padding(.vertical, 6)
             if logged.isEmpty {
                 Text("Записуйте їжу в щоденник — тут з'явиться статистика.")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
                 let avg = logged.reduce(Nutrients.zero) { $0 + $1.totals }.scaled(1 / Double(logged.count))
-                LabeledContent("Середньо за день", value: "\(Fmt.int(avg.kcal)) ккал")
-                LabeledContent("Білки / жири / вуглеводи", value: "\(Fmt.int(avg.protein)) / \(Fmt.int(avg.fat)) / \(Fmt.int(avg.carbs)) г")
-                LabeledContent("Ціль", value: "\(Fmt.int(goal.kcal)) ккал · Б \(Fmt.int(goal.protein)) г")
-            }
-        } header: {
-            Text("Харчування за 7 днів")
-        }
-    }
-
-    // MARK: Сила
-
-    private var strengthSection: some View {
-        let ids = Array(store.performedExerciseIds().prefix(10))
-        return Section {
-            if ids.isEmpty {
-                Text("Завершіть перше тренування — тут з'являться ваші показники по вправах.")
+                HStack(spacing: 0) {
+                    statCell(Fmt.int(avg.kcal), "ккал/день", MacroColor.kcal)
+                    statCell(Fmt.int(avg.protein), "білки, г", MacroColor.protein)
+                    statCell(Fmt.int(avg.fat), "жири, г", MacroColor.fat)
+                    statCell(Fmt.int(avg.carbs), "вуглев., г", MacroColor.carbs)
+                }
+                Text("Ціль: \(Fmt.int(goal.kcal)) ккал · білки \(Fmt.int(goal.protein)) г")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            ForEach(ids, id: \.self) { id in
-                NavigationLink {
-                    ExerciseDetailView(exercise: store.exercise(id))
-                } label: {
-                    StrengthRow(name: store.exerciseName(id), points: store.history(of: id))
-                }
-            }
-        } header: {
-            Text("Силові показники")
         }
+        .padding(16)
+        .glassCard()
     }
 
-    private var workoutStatsSection: some View {
+    private func statCell(_ value: String, _ label: String, _ color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.headline).monospacedDigit().foregroundStyle(color)
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Тренування
+
+    private var statsRow: some View {
         let sessions = store.finishedSessions
         let calendar = Calendar.current
         let now = Date()
         let week = sessions.filter { calendar.isDate($0.startedAt, equalTo: now, toGranularity: .weekOfYear) }
         let month = sessions.filter { calendar.isDate($0.startedAt, equalTo: now, toGranularity: .month) }
         let tonnage = month.reduce(0.0) { $0 + $1.volume }
-        return Section {
-            LabeledContent("Цього тижня", value: "\(week.count) трен.")
-            LabeledContent("Цього місяця", value: "\(month.count) трен.")
-            LabeledContent("Тоннаж за місяць", value: "\(Fmt.int(tonnage)) кг")
-            LabeledContent("Усього тренувань", value: "\(sessions.count)")
-        } header: {
-            Text("Тренування")
+        return HStack(spacing: 10) {
+            statTile("\(week.count)", "трен. за тиждень", "calendar", .green)
+            statTile("\(month.count)", "за місяць", "calendar.badge.checkmark", .teal)
+            statTile(tonnage >= 1000 ? Fmt.one(tonnage / 1000) + " т" : Fmt.int(tonnage) + " кг", "тоннаж/міс", "scalemass", .purple)
         }
+    }
+
+    private func statTile(_ value: String, _ label: String, _ icon: String, _ color: Color) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon).foregroundStyle(color)
+            Text(value).font(.title3.weight(.bold)).monospacedDigit()
+            Text(label).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .glassCard(cornerRadius: 20)
+    }
+
+    private var strengthCard: some View {
+        let ids = Array(store.performedExerciseIds().prefix(10))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                IconBadge(systemImage: "chart.line.uptrend.xyaxis", color: .red, size: 34)
+                Text("Силові показники").font(.headline)
+                Spacer()
+            }
+            if ids.isEmpty {
+                Text("Завершіть перше тренування — тут з'являться ваші показники по вправах.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(ids, id: \.self) { id in
+                NavigationLink {
+                    ExerciseDetailView(exercise: store.exercise(id))
+                } label: {
+                    HStack(spacing: 10) {
+                        ExerciseThumb(exercise: store.exercise(id), width: 48, height: 36)
+                        StrengthRow(name: store.exerciseName(id), points: store.history(of: id))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if id != ids.last {
+                    Divider()
+                }
+            }
+        }
+        .padding(16)
+        .glassCard()
     }
 }
 
@@ -153,8 +217,12 @@ struct NutritionWeekChart: View {
         Chart {
             ForEach(points) { point in
                 BarMark(x: .value("День", DayKey.weekday(point.day)), y: .value("ккал", point.totals.kcal))
-                    .foregroundStyle(point.totals.kcal > goal * 1.05 ? Color.orange : Color.green)
-                    .cornerRadius(4)
+                    .foregroundStyle(
+                        LinearGradient(colors: point.totals.kcal > goal * 1.05 ? [Color.orange, Color.red]
+                                                                                 : [Color.mint, Theme.green],
+                                       startPoint: .bottom, endPoint: .top)
+                    )
+                    .cornerRadius(6)
             }
             if goal > 0 {
                 RuleMark(y: .value("Ціль", goal))
@@ -267,6 +335,7 @@ struct WeightView: View {
                 }
             }
         }
+        .appBackground()
         .navigationTitle("Вага")
         .toolbar {
             Button {
@@ -328,6 +397,7 @@ struct AddWeightSheet: View {
                     Text("кг").foregroundStyle(.secondary)
                 }
             }
+            .appBackground()
             .navigationTitle("Вага")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

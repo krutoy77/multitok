@@ -25,6 +25,7 @@ struct ProfileView: View {
                 dataSection
                 aboutSection
             }
+            .appBackground()
             .navigationTitle("Профіль")
             .keyboardDoneButton()
             .sheet(isPresented: $showAddWeight) {

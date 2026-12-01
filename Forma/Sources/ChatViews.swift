@@ -38,16 +38,19 @@ struct ChatView: View {
                             ForEach(chat.messages) { message in
                                 MessageBubble(message: message)
                                     .id(message.id)
+                                    .transition(.asymmetric(
+                                        insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: message.role == .user ? .bottomTrailing : .bottomLeading)),
+                                        removal: .opacity))
                             }
                             if chat.isSending {
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("Помічник думає…").foregroundStyle(.secondary)
-                                }
-                                .id("typing")
+                                TypingDots()
+                                    .id("typing")
+                                    .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
                             }
                         }
                         .padding()
+                        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: chat.messages.count)
+                        .animation(.snappy, value: chat.isSending)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear { scrollToBottom(proxy, animated: false) }
@@ -56,6 +59,7 @@ struct ChatView: View {
                 }
                 inputBar
             }
+            .background(AppBackground())
             .navigationTitle("Помічник")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -104,8 +108,12 @@ struct ChatView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Ваш помічник з харчування й тренувань", systemImage: "sparkles")
-                .font(.headline)
+            HStack(spacing: 12) {
+                IconBadge(systemImage: "sparkles", color: Theme.green, size: 44)
+                    .symbolEffect(.pulse)
+                Text("Ваш помічник з харчування й тренувань")
+                    .font(.headline)
+            }
             Text("Він бачить ваш щоденник, норми, вагу, програму та останні тренування. Може оцінити страву на фото, записати їжу, скласти чи змінити програму, пояснити техніку.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -117,8 +125,8 @@ struct ChatView: View {
                         .font(.subheadline)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(12)
+                        .glassCard(cornerRadius: 18)
                 }
                 .buttonStyle(.plain)
                 .disabled(chat.isSending)
@@ -146,27 +154,30 @@ struct ChatView: View {
                 Button {
                     showCamera = true
                 } label: {
-                    Image(systemName: "camera").font(.title3)
+                    Image(systemName: "camera").font(.title3).frame(width: 30, height: 30)
                 }
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    Image(systemName: "photo").font(.title3)
+                    Image(systemName: "photo").font(.title3).frame(width: 30, height: 30)
                 }
                 TextField("Запитайте про їжу чи тренування…", text: $input, axis: .vertical)
                     .lineLimit(1...5)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                    .padding(.vertical, 6)
                 Button {
                     send(text: nil)
                 } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 32))
+                        .symbolEffect(.bounce, value: chat.messages.count)
                 }
                 .disabled(!canSend)
+                .animation(.snappy, value: canSend)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassCard(cornerRadius: 26)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(.bar)
     }
 
     private func send(text: String?) {
@@ -207,10 +218,6 @@ struct MessageBubble: View {
 
     private var isUser: Bool { message.role == .user }
 
-    private var bubbleColor: Color {
-        if isUser { return Color.accentColor }
-        return message.isError ? Color.red.opacity(0.15) : Color(.secondarySystemBackground)
-    }
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 8) {
@@ -222,11 +229,19 @@ struct MessageBubble: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             if !message.text.isEmpty {
-                Text(markdown(message.text))
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .foregroundStyle(isUser ? Color.white : Color.primary)
-                    .background(bubbleColor, in: RoundedRectangle(cornerRadius: 16))
+                if isUser {
+                    Text(markdown(message.text))
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .foregroundStyle(Color.white)
+                        .background(Theme.brand, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .shadow(color: Theme.green.opacity(0.3), radius: 8, y: 4)
+                } else {
+                    Text(markdown(message.text))
+                        .textSelection(.enabled)
+                        .padding(14)
+                        .glassCard(cornerRadius: 20, tint: message.isError ? Color.red : nil)
+                }
             }
             ForEach(message.cards) { card in
                 ChatCardView(card: card, messageId: message.id)
@@ -252,10 +267,10 @@ struct ChatCardView: View {
                 foodContent(food)
             }
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.5)))
+        .glassCard(cornerRadius: 22, tint: Theme.green)
+        .animation(.snappy, value: card.applied)
     }
 
     @ViewBuilder
@@ -283,7 +298,7 @@ struct ChatCardView: View {
                   systemImage: card.applied ? "checkmark" : "square.and.arrow.down")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .primaryButton()
         .disabled(card.applied)
     }
 
@@ -312,7 +327,7 @@ struct ChatCardView: View {
                   systemImage: card.applied ? "checkmark" : "plus.circle")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .primaryButton()
         .disabled(card.applied)
     }
 

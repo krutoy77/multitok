@@ -101,6 +101,8 @@ struct NumberRow: View {
 struct CalorieRing: View {
     let eaten: Double
     let goal: Double
+    var lineWidth: CGFloat = 14
+    @State var shown: Double = 0
 
     private var progress: Double { goal > 0 ? min(eaten / goal, 1) : 0 }
     private var over: Bool { goal > 0 && eaten > goal }
@@ -108,19 +110,33 @@ struct CalorieRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(Color.secondary.opacity(0.18), lineWidth: 12)
+                .stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: progress)
-                .stroke(over ? Color.orange : MacroColor.kcal, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                .trim(from: 0, to: shown)
+                .stroke(
+                    AngularGradient(colors: over ? [Color.orange, Color.red, Color.orange]
+                                                 : [Color.mint, Theme.green, Theme.teal, Color.mint],
+                                    center: .center),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
                 .rotationEffect(.degrees(-90))
+                .shadow(color: (over ? Color.orange : Theme.green).opacity(0.45), radius: 8)
             VStack(spacing: 0) {
                 Text(Fmt.int(abs(goal - eaten)))
-                    .font(.title2.bold())
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .contentTransition(.numericText(value: eaten))
+                    .animation(.snappy, value: eaten)
                 Text(over ? "понад норму" : "залишилось")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+        }
+        .onAppear {
+            withAnimation(.spring(response: 1.1, dampingFraction: 0.8).delay(0.1)) { shown = progress }
+        }
+        .onChange(of: progress) { _, newValue in
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.75)) { shown = newValue }
         }
     }
 }
@@ -130,9 +146,12 @@ struct MacroBar: View {
     let value: Double
     let goal: Double
     let color: Color
+    @State var shown: Double = 0
+
+    private var fraction: Double { goal > 0 ? min(max(value / goal, 0), 1) : 0 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title).font(.caption.weight(.semibold))
                 Spacer()
@@ -140,9 +159,24 @@ struct MacroBar: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: value))
+                    .animation(.snappy, value: value)
             }
-            ProgressView(value: goal > 0 ? min(max(value / goal, 0), 1) : 0)
-                .tint(color)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(color.opacity(0.15))
+                    Capsule()
+                        .fill(LinearGradient(colors: [color.opacity(0.65), color], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(geo.size.width * shown, shown > 0 ? 8 : 0))
+                }
+            }
+            .frame(height: 8)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.9, dampingFraction: 0.8).delay(0.2)) { shown = fraction }
+        }
+        .onChange(of: fraction) { _, newValue in
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) { shown = newValue }
         }
     }
 }
@@ -152,22 +186,27 @@ struct DaySummaryCard: View {
     let goals: NutritionGoals
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 20) {
             CalorieRing(eaten: totals.kcal, goal: goals.kcal)
-                .frame(width: 110, height: 110)
-            VStack(alignment: .leading, spacing: 10) {
+                .frame(width: 122, height: 122)
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 4) {
-                    Image(systemName: "flame.fill").foregroundStyle(MacroColor.kcal)
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(Color.orange)
+                        .symbolEffect(.bounce, value: totals.kcal)
                     Text("\(Fmt.int(totals.kcal)) з \(Fmt.int(goals.kcal)) ккал")
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
+                        .contentTransition(.numericText(value: totals.kcal))
+                        .animation(.snappy, value: totals.kcal)
                 }
                 MacroBar(title: "Білки", value: totals.protein, goal: goals.protein, color: MacroColor.protein)
                 MacroBar(title: "Жири", value: totals.fat, goal: goals.fat, color: MacroColor.fat)
                 MacroBar(title: "Вуглеводи", value: totals.carbs, goal: goals.carbs, color: MacroColor.carbs)
             }
         }
-        .padding(.vertical, 6)
+        .padding(18)
+        .glassCard()
     }
 }
 

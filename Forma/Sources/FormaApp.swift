@@ -40,6 +40,7 @@ struct RootView: View {
                 .tabItem { Label("Профіль", systemImage: "person.crop.circle") }
                 .tag(AppTab.profile)
         }
+        .minimizingTabBar()
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.saveNow() }
         }

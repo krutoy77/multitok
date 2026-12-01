@@ -2,49 +2,77 @@ import SwiftUI
 
 // MARK: - Щоденник
 
+/// Що відкрити одразу при додаванні їжі.
+enum AddFoodStart {
+    case search, ai, scanner
+}
+
+struct AddFoodRequest: Identifiable {
+    let id = UUID()
+    let meal: Meal
+    let start: AddFoodStart
+}
+
 struct DiaryView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var router: AppRouter
     @State var day = DayKey.today
-    @State var addMeal: Meal? = nil
+    @State var addRequest: AddFoodRequest? = nil
     @State var editing: DiaryEntry? = nil
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            ScrollView {
+                VStack(spacing: 16) {
                     DaySummaryCard(totals: store.totals(day: day), goals: store.goals)
-                }
-                if store.currentWeight == nil {
-                    Section {
-                        Button {
-                            router.tab = .profile
-                        } label: {
-                            Label("Заповніть профіль і внесіть вагу, щоб розрахувати вашу норму КБЖУ", systemImage: "person.crop.circle.badge.exclamationmark")
-                        }
+                        .cardScrollEffect()
+                    if store.currentWeight == nil {
+                        setupCard
+                    }
+                    quickActions
+                    ForEach(Meal.allCases) { meal in
+                        MealCard(
+                            meal: meal,
+                            entries: store.entries(day: day, meal: meal),
+                            total: store.totals(day: day, meal: meal),
+                            onAdd: { addRequest = AddFoodRequest(meal: meal, start: .search) },
+                            onEdit: { editing = $0 },
+                            onDelete: { entry in
+                                withAnimation(.snappy) { store.deleteEntry(id: entry.id) }
+                            }
+                        )
+                        .cardScrollEffect()
                     }
                 }
-                ForEach(Meal.allCases) { meal in
-                    mealSection(meal)
-                }
+                .padding(.horizontal)
+                .padding(.bottom, 30)
+                .id(day)
+                .transition(.opacity)
             }
+            .background(AppBackground())
             .navigationTitle(DayKey.pretty(day))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { day = DayKey.shift(day, days: -1) } label: { Image(systemName: "chevron.left") }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 16) {
-                        if day != DayKey.today {
-                            Button("Сьогодні") { day = DayKey.today }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        changeDay(-1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    if day != DayKey.today {
+                        Button("Сьогодні") {
+                            withAnimation(.snappy) { day = DayKey.today }
                         }
-                        Button { day = DayKey.shift(day, days: 1) } label: { Image(systemName: "chevron.right") }
+                    }
+                    Button {
+                        changeDay(1)
+                    } label: {
+                        Image(systemName: "chevron.right")
                     }
                 }
             }
-            .sheet(item: $addMeal) { meal in
-                AddFoodView(day: day, meal: meal)
+            .sheet(item: $addRequest) { request in
+                AddFoodView(day: day, meal: request.meal, start: request.start)
                     .environmentObject(store)
                     .environmentObject(router)
             }
@@ -55,34 +83,104 @@ struct DiaryView: View {
         }
     }
 
-    private func mealSection(_ meal: Meal) -> some View {
-        let items = store.entries(day: day, meal: meal)
-        let total = store.totals(day: day, meal: meal)
-        return Section {
-            ForEach(items) { entry in
-                Button { editing = entry } label: { EntryRow(entry: entry) }
-                    .buttonStyle(.plain)
-            }
-            .onDelete { offsets in
-                let ids = offsets.map { items[$0].id }
-                ids.forEach { store.deleteEntry(id: $0) }
-            }
-            Button {
-                addMeal = meal
-            } label: {
-                Label("Додати їжу", systemImage: "plus.circle.fill")
-            }
-        } header: {
-            HStack {
-                Label(meal.title, systemImage: meal.icon)
-                Spacer()
-                if total.kcal > 0 {
-                    Text("\(Fmt.int(total.kcal)) ккал").monospacedDigit()
+    private func changeDay(_ delta: Int) {
+        withAnimation(.snappy) { day = DayKey.shift(day, days: delta) }
+    }
+
+    private var setupCard: some View {
+        Button {
+            router.tab = .profile
+        } label: {
+            HStack(spacing: 12) {
+                IconBadge(systemImage: "person.crop.circle.badge.exclamationmark", color: .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Заповніть профіль").font(.headline)
+                    Text("Внесіть вагу, зріст і мету — розрахую вашу норму КБЖУ.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
-            .textCase(nil)
-            .font(.subheadline.weight(.semibold))
+            .padding(16)
+            .glassCard(tint: .orange)
         }
+        .buttonStyle(.plain)
+    }
+
+    private var quickActions: some View {
+        HStack(spacing: 10) {
+            quickButton("Фото їжі", "camera.viewfinder", .ai)
+            quickButton("Штрихкод", "barcode.viewfinder", .scanner)
+            quickButton("Пошук", "magnifyingglass", .search)
+        }
+    }
+
+    private func quickButton(_ title: String, _ icon: String, _ start: AddFoodStart) -> some View {
+        Button {
+            addRequest = AddFoodRequest(meal: Meal.forNow, start: start)
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.title2)
+                Text(title).font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .glassCard(cornerRadius: 20)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.green)
+    }
+}
+
+struct MealCard: View {
+    let meal: Meal
+    let entries: [DiaryEntry]
+    let total: Nutrients
+    var onAdd: () -> Void
+    var onEdit: (DiaryEntry) -> Void
+    var onDelete: (DiaryEntry) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                IconBadge(systemImage: meal.icon, color: meal.color, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(meal.title).font(.headline)
+                    Text(total.kcal > 0 ? "\(Fmt.int(total.kcal)) ккал" : "Ще нічого не додано")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText(value: total.kcal))
+                        .animation(.snappy, value: total.kcal)
+                }
+                Spacer()
+                Button(action: onAdd) {
+                    Image(systemName: "plus")
+                        .font(.headline)
+                        .frame(width: 30, height: 30)
+                }
+                .secondaryButton()
+                .buttonBorderShape(.circle)
+                .tint(meal.color)
+            }
+            ForEach(entries) { entry in
+                Button {
+                    onEdit(entry)
+                } label: {
+                    EntryRow(entry: entry)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Змінити", systemImage: "pencil") { onEdit(entry) }
+                    Button("Видалити", systemImage: "trash", role: .destructive) { onDelete(entry) }
+                }
+                .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity),
+                                        removal: .opacity.combined(with: .move(edge: .leading))))
+            }
+        }
+        .padding(16)
+        .glassCard()
+        .animation(.snappy, value: entries.map(\.id))
     }
 }
 
@@ -169,6 +267,7 @@ struct EditEntryView: View {
                     }
                 }
             }
+            .appBackground()
             .navigationTitle("Запис")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -215,9 +314,14 @@ struct AddFoodView: View {
     @State var scanMessage: String? = nil
     @State var lastScannedCode: String? = nil
 
-    init(day: String, meal: Meal) {
+    let start: AddFoodStart
+    @State var didStart = false
+
+    init(day: String, meal: Meal, start: AddFoodStart = .search) {
         self.day = day
+        self.start = start
         _meal = State(initialValue: meal)
+        _path = State(initialValue: start == .ai ? [AddFoodRoute.ai] : [])
     }
 
     var body: some View {
@@ -236,6 +340,7 @@ struct AddFoodView: View {
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Пошук продукту або страви")
             .onSubmit(of: .search) { Task { await searchOnline() } }
+            .appBackground()
             .navigationTitle(meal.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -264,6 +369,12 @@ struct AddFoodView: View {
                     ProgressView("Шукаю продукт…")
                         .padding(20)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            .onAppear {
+                if start == .scanner && !didStart {
+                    didStart = true
+                    showScanner = true
                 }
             }
             .fullScreenCover(isPresented: $showScanner) {
@@ -485,6 +596,7 @@ struct FoodAmountView: View {
                 .disabled(grams <= 0)
             }
         }
+        .appBackground()
         .navigationTitle("Порція")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDoneButton()
@@ -537,6 +649,7 @@ struct CustomFoodView: View {
                 .disabled(name.trimmed.isEmpty)
             }
         }
+        .appBackground()
         .navigationTitle("Свій продукт")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDoneButton()
@@ -597,6 +710,7 @@ struct QuickAddView: View {
                 .disabled(kcal <= 0 && protein + fat + carbs <= 0)
             }
         }
+        .appBackground()
         .navigationTitle("Швидко")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDoneButton()
