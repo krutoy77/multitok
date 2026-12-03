@@ -1,0 +1,814 @@
+<title>Моя форма 3D</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a personal body-composition tool, calm and precise
+   IDEA a sports-lab body scanner (DEXA bay): dark room, lit platform, model on it, readouts beside
+   PICTURE the 3D body on the scanner platform, switchable skin / X-ray / muscles / fat, forecast ghost over it
+   COLOUR night #0a1015, ink #eaf2f5, mint #3ddc97 lean, coral #ff6b5b muscle, amber #ffb547 fat, ice #a9d8ff bone
+   TYPE Manrope 800 display + Manrope text
+   LAYOUT laptop: scanner left (sticky), readouts + tabs right; phone: title, scanner ~58svh, readouts, tabs */
+:root{color-scheme:dark;--bg:#0a1015;--bay:#0e171e;--panel:#121d25;--line:#22313b;--ink:#eaf2f5;--mute:#93a7b3;--mint:#3ddc97;--coral:#ff6b5b;--amber:#ffb547;--ice:#a9d8ff;--blue:#4aa3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg)}
+body{color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;margin:0;overflow-x:clip}
+h1{font-size:clamp(30px,4.2vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:800}
+h2{font-size:20px;margin:0 0 10px;font-weight:800;letter-spacing:-.01em}
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;padding:clamp(18px,3vw,32px) max(5vw,16px,env(safe-area-inset-right,0px)) 14px max(5vw,16px,env(safe-area-inset-left,0px))}
+.sub{color:var(--mute);margin:6px 0 0;font-size:15px}
+.tag{display:inline-block;font-size:13px;color:var(--mint);border:1px solid color-mix(in srgb,var(--mint) 45%,transparent);border-radius:99px;padding:2px 10px;margin-left:8px;vertical-align:middle;font-weight:600}
+.layout{display:grid;gap:18px;padding:0 max(5vw,16px,env(safe-area-inset-right,0px)) 40px max(5vw,16px,env(safe-area-inset-left,0px))}
+@media(min-width:900px){.layout{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}.scanner{position:sticky;top:12px}}
+.scanner{background:radial-gradient(120% 80% at 50% 95%,#14303a 0%,var(--bay) 55%,#081016 100%);border:1px solid var(--line);border-radius:24px;overflow:hidden}
+.fig{position:relative;height:min(62svh,640px);min-height:380px;touch-action:none}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.modes{display:flex;gap:6px;padding:10px;flex-wrap:wrap}
+.seg{display:flex;background:#0b141a;border:1px solid var(--line);border-radius:14px;padding:4px;gap:4px;flex-wrap:wrap}
+.seg button,.tabs button{font:600 14px Manrope,sans-serif;color:var(--mute);background:none;border:0;border-radius:10px;padding:9px 12px;cursor:pointer;min-height:40px}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a1015}
+.seg button:focus-visible,.tabs button:focus-visible,.btn:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.hint{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--mute);pointer-events:none}
+@media(max-width:600px){.hint{display:none}.legend{max-width:150px}}
+.legend{position:absolute;right:12px;top:10px;max-width:220px;font-size:13px;color:var(--mute);text-align:right;pointer-events:none}
+.legend b{color:var(--ink);font-weight:700}
+.chip{display:inline-flex;align-items:center;gap:6px;margin:2px 0 2px 8px;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.ghostbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px 14px;font-size:14px;color:var(--mute);flex-wrap:wrap}
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--ink);font-weight:600}
+.switch input{width:20px;height:20px;accent-color:var(--mint)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:8px;margin-bottom:14px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.stat .k{font-size:13px;color:var(--mute)}
+.stat .v{font-size:24px;font-weight:800;letter-spacing:-.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stat .d{font-size:13px;font-weight:700;white-space:nowrap}
+.up{color:var(--amber)}.down{color:var(--mint)}
+.tabs{display:flex;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:4px;margin-bottom:12px;overflow-x:auto}
+.tabs button{flex:1 0 auto}
+.tabs button[aria-selected=true]{background:#1d2c36;color:var(--ink)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;margin:12px 0}
+.row label{font-weight:600;font-size:15px}
+.row .val{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--mint);height:28px}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.btn{font:700 15px Manrope,sans-serif;border-radius:14px;border:1px solid var(--line);background:#1a2832;color:var(--ink);padding:11px 16px;cursor:pointer;min-height:44px}
+.btn:hover{background:#213441}
+.btn.primary{background:var(--mint);border-color:var(--mint);color:#06281a}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.small{font-size:13px;padding:7px 12px;min-height:36px;border-radius:99px}
+.btn:disabled{opacity:.45;cursor:default}
+.fc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.mus{display:grid;gap:2px}
+.mus .row{margin:6px 0}
+.badge{font-size:12px;font-weight:700;border-radius:99px;padding:2px 9px;color:#06141b;white-space:nowrap}
+.ai{margin-top:12px;background:#0d171e;border:1px solid var(--line);border-radius:16px;padding:12px 14px;white-space:pre-wrap;font-size:15px;line-height:1.55;min-height:0}
+.ai:empty{display:none}
+.ai.err{border-color:color-mix(in srgb,var(--coral) 60%,transparent)}
+.upload{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+.upload .full{grid-column:1/-1}
+.upload label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.upload input,.upload select{font:16px Manrope,sans-serif;color:var(--ink);background:#0d171e;border:1px solid var(--line);border-radius:12px;padding:10px;min-height:44px}
+.pick{display:flex;align-items:center;justify-content:center;gap:8px;border:1.5px dashed color-mix(in srgb,var(--mint) 55%,transparent);border-radius:16px;min-height:64px;cursor:pointer;color:var(--mint);font-weight:700;text-align:center;padding:10px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.strip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 10px;margin-top:12px}
+.thumb{flex:0 0 108px;scroll-snap-align:start;border:2px solid transparent;border-radius:14px;background:#0d171e;padding:0;cursor:pointer;color:var(--ink);text-align:left;overflow:hidden;font:inherit}
+.thumb img{width:100%;height:132px;object-fit:cover;display:block}
+.thumb span{display:block;font-size:12px;padding:5px 7px;white-space:nowrap}
+.thumb[data-sel=A]{border-color:var(--ice)}.thumb[data-sel=B]{border-color:var(--mint)}
+.compare{position:relative;border-radius:18px;overflow:hidden;background:#05090c;aspect-ratio:3/4;max-height:520px;margin-top:6px}
+.compare img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.compare .over{clip-path:inset(0 0 0 var(--cut,50%))}
+.compare .bar{position:absolute;top:0;bottom:0;left:var(--cut,50%);width:2px;background:var(--mint);box-shadow:0 0 12px var(--mint)}
+.compare .lab{position:absolute;bottom:10px;font-size:13px;font-weight:700;background:#0a1015cc;padding:4px 9px;border-radius:99px}
+.compare .la{left:10px;color:var(--ice)}.compare .lb{right:10px;color:var(--mint)}
+.empty{color:var(--mute);font-size:15px;padding:18px;text-align:center;border:1px dashed var(--line);border-radius:16px;margin-top:12px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<header class="top">
+  <div>
+    <h1>Моя форма 3D <span class="tag">прототип</span></h1>
+    <p class="sub">Модель будується з ваших замірів і фото. Значення орієнтовні — це не медичне обстеження.</p>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="scanner" aria-label="3D-модель тіла">
+    <div class="modes">
+      <div class="seg" id="modes" role="group" aria-label="Режим перегляду">
+        <button data-mode="skin" aria-pressed="true">Тіло</button>
+        <button data-mode="xray" aria-pressed="false">Рентген</button>
+        <button data-mode="muscle" aria-pressed="false">М'язи</button>
+        <button data-mode="fat" aria-pressed="false">Жир</button>
+      </div>
+    </div>
+    <div class="fig" id="fig">
+      <canvas id="c" aria-label="Обертана 3D-модель тіла"></canvas>
+      <div class="legend" id="legend"></div>
+      <div class="hint" id="hint">Тягніть, щоб обертати · щипок або коліщатко — масштаб</div>
+    </div>
+    <div class="ghostbar">
+      <label class="switch"><input type="checkbox" id="ghost" checked> Показати прогноз поверх</label>
+      <span id="ghostInfo">Прогноз: зараз</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="stats" id="stats"></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="measure">Заміри</button>
+      <button role="tab" aria-selected="false" data-tab="forecast">Прогноз</button>
+      <button role="tab" aria-selected="false" data-tab="muscles">М'язи</button>
+      <button role="tab" aria-selected="false" data-tab="photos">Фото</button>
+    </nav>
+
+    <div class="card" id="tab-measure">
+      <h2>Ваші заміри</h2>
+      <div class="seg" id="sex" role="group" aria-label="Стать">
+        <button data-sex="m" aria-pressed="true">Чоловік</button>
+        <button data-sex="f" aria-pressed="false">Жінка</button>
+      </div>
+      <p class="note">Стартові цифри — приклад. Впишіть свої або оберіть схожий тип статури.</p>
+      <div class="presets" id="presets"></div>
+      <div id="sliders"></div>
+      <label class="switch" style="margin-top:6px"><input type="checkbox" id="bfManual"> Вказати % жиру вручну</label>
+      <div id="bfRow"></div>
+      <p class="note" id="bfNote"></p>
+    </div>
+
+    <div class="card" id="tab-forecast" hidden>
+      <h2>Що буде, якщо…</h2>
+      <div id="fcSliders"></div>
+      <label class="switch"><input type="checkbox" id="protein" checked> Білка достатньо (1,6–2,2 г на кг ваги)</label>
+      <div class="fc" id="fcOut"></div>
+      <p class="note" id="fcNote"></p>
+      <div class="actions"><button class="btn primary" id="explain">Пояснити прогноз (Claude)</button></div>
+      <div class="ai" id="fcAI" aria-live="polite"></div>
+    </div>
+
+    <div class="card" id="tab-muscles" hidden>
+      <h2>Навантаження за тиждень</h2>
+      <p class="note" style="margin-top:0">Робочих підходів на групу м'язів. Модель підсвічує, що недотреноване. Зараз це приклад — у застосунку цифри братимуться з ваших тренувань.</p>
+      <div class="mus" id="musSliders"></div>
+    </div>
+
+    <div class="card" id="tab-photos" hidden>
+      <h2>Фото-прогрес</h2>
+      <form class="upload" id="upForm">
+        <label class="pick full" id="pickLabel"><input type="file" id="file" accept="image/*"><span id="pickText">＋ Обрати або зробити фото</span></label>
+        <label>Дата <input type="date" id="pDate" required></label>
+        <label>Вага, кг <input type="number" id="pWeight" inputmode="decimal" step="0.1" min="30" max="250" placeholder="необов'язково"></label>
+        <label class="full">Ракурс
+          <select id="pPose"><option value="front">Спереду</option><option value="side">Збоку</option><option value="back">Ззаду</option></select>
+        </label>
+        <button class="btn primary full" id="save" type="submit" disabled>Зберегти фото</button>
+      </form>
+      <p class="note" id="storeNote"></p>
+      <div id="gallery"></div>
+      <div id="cmp"></div>
+      <div class="ai" id="phAI" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const fmt = (v, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',');
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- Стан ----------
+const S = {sex: 'm', age: 25, height: 178, weight: 82, waist: 88, neck: 39, hips: 98, bfManual: false, bf: 18,
+  muscleBias: 0, intake: 2300, days: 3, protein: true, weeks: 12, ghost: true, mode: 'skin',
+  sets: {chest: 10, back: 12, shoulders: 6, arms: 9, legs: 14, glutes: 4, abs: 3}};
+const GROUPS = [['chest', "Груди"], ['back', "Спина"], ['shoulders', "Плечі"], ['arms', "Руки"], ['legs', "Ноги"], ['glutes', "Сідниці"], ['abs', "Прес"]];
+const PRESETS = {
+  m: [["Худорлявий", {weight: 68, waist: 76, neck: 36}], ["Середній", {weight: 82, waist: 88, neck: 39}], ["Атлет", {weight: 86, waist: 80, neck: 41}], ["Повніший", {weight: 104, waist: 108, neck: 43}]],
+  f: [["Струнка", {weight: 54, waist: 66, neck: 31, hips: 90}], ["Середня", {weight: 64, waist: 74, neck: 33, hips: 99}], ["Спортивна", {weight: 62, waist: 68, neck: 32, hips: 96}], ["Повніша", {weight: 84, waist: 92, neck: 36, hips: 114}]]
+};
+
+// ---------- Розрахунки ----------
+function navyBF(s) {
+  const lg = Math.log10;
+  if (s.sex === 'm') return 495 / (1.0324 - 0.19077 * lg(Math.max(s.waist - s.neck, 1)) + 0.15456 * lg(s.height)) - 450;
+  return 495 / (1.29579 - 0.35004 * lg(Math.max(s.waist + s.hips - s.neck, 1)) + 0.221 * lg(s.height)) - 450;
+}
+function comp(s, weight = s.weight, bfOverride) {
+  const bf = clamp(bfOverride ?? (s.bfManual ? s.bf : navyBF(s)), 3, 60);
+  const fat = weight * bf / 100, lean = weight - fat, h = s.height / 100;
+  const ffmi = lean / (h * h);
+  return {bf, fat, lean, ffmi, nffmi: ffmi + 6.1 * (1.8 - h), bmi: weight / (h * h), weight};
+}
+const bmr = (s, w) => 10 * w + 6.25 * s.height - 5 * s.age + (s.sex === 'm' ? 5 : -161);
+const tdee = (s, w) => bmr(s, w) * (1.25 + 0.06 * s.days);
+
+function forecast(s) {
+  const c = comp(s);
+  let fat = c.fat, lean = c.lean;
+  const base = s.sex === 'm' ? 20 : 16.5;
+  for (let w = 0; w < s.weeks; w++) {
+    const weight = fat + lean;
+    const balance = (s.intake - tdee(s, weight)) * 7;
+    const nffmi = lean / (s.height / 100) ** 2 + 6.1 * (1.8 - s.height / 100);
+    const level = clamp((base + 4 - nffmi) / 4, 0.15, 1.2);
+    const maxLean = (s.sex === 'm' ? 0.22 : 0.11) * level * (s.days >= 2 ? Math.min(s.days, 5) / 4 : 0) * (s.protein ? 1 : 0.55);
+    if (balance < 0) {
+      const loss = -balance / 7700;
+      const leanShare = s.days >= 2 && s.protein ? 0.08 : 0.25;
+      fat -= loss * (1 - leanShare);
+      lean -= loss * leanShare;
+      lean += maxLean * 0.35;
+    } else {
+      const gain = balance / 7700;
+      const leanGain = Math.min(gain * 0.65, maxLean);
+      lean += leanGain;
+      fat += gain - leanGain;
+    }
+    fat = Math.max(fat, (s.sex === 'm' ? 0.04 : 0.11) * (fat + lean));
+  }
+  const weight = fat + lean;
+  return {weight, fat, lean, bf: fat / weight * 100, ffmi: lean / (s.height / 100) ** 2};
+}
+
+// ---------- Параметри моделі ----------
+function shape(s, c) {
+  const fem = s.sex === 'f';
+  const m = clamp(1 + (c.nffmi - (fem ? 15.5 : 18.5)) * 0.055 + s.muscleBias, 0.82, 1.38);
+  const f = clamp((c.bf - (fem ? 14 : 6)) / 26, 0, 1.6);
+  return {fem, m, f, k: s.height / 178};
+}
+const lerpShape = (a, b, t) => ({fem: b.fem, m: a.m + (b.m - a.m) * t, f: a.f + (b.f - a.f) * t, k: a.k + (b.k - a.k) * t});
+
+// ---------- 3D ----------
+const canvas = $('#c'), fig = $('#fig');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true});
+} catch (e) {
+  fig.insertAdjacentHTML('beforeend', '<div class="empty" style="position:absolute;inset:40px">Цей браузер не підтримує 3D (WebGL). Розрахунки нижче працюють.</div>');
+}
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 30);
+scene.add(new THREE.HemisphereLight(0xdcebf5, 0x111c22, 0.55));
+const key = new THREE.DirectionalLight(0xfff1e6, 0.85); key.position.set(1.6, 2.6, 2.4); scene.add(key);
+const rim = new THREE.DirectionalLight(0x7fd8ff, 0.75); rim.position.set(-2, 1.8, -2.4); scene.add(rim);
+const fill = new THREE.DirectionalLight(0xffffff, 0.2); fill.position.set(-1.5, 0.6, 2); scene.add(fill);
+
+const root = new THREE.Group(); scene.add(root);
+const platform = new THREE.Group(); scene.add(platform);
+{
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.46, 64), new THREE.MeshBasicMaterial({color: 0x0f2a2e, transparent: true, opacity: 0.85}));
+  disc.rotation.x = -Math.PI / 2; platform.add(disc);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.47, 96), new THREE.MeshBasicMaterial({color: 0x3ddc97, transparent: true, opacity: 0.8}));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.001; platform.add(ring);
+}
+const scanRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.004, 8, 96), new THREE.MeshBasicMaterial({color: 0x3ddc97, transparent: true, opacity: 0.9}));
+scanRing.rotation.x = Math.PI / 2; scene.add(scanRing);
+
+const SKIN = new THREE.Color('#c48c6c'), FATLO = new THREE.Color('#b9805f'), FATMID = new THREE.Color('#ffb547'), FATHI = new THREE.Color('#ff6a3d');
+function tone(out, fat, mode) {
+  if (mode !== 'fat') return out.copy(SKIN);
+  const t = clamp(fat / 0.07, 0, 1);
+  return t < 0.5 ? out.copy(FATLO).lerp(FATMID, t * 2) : out.copy(FATMID).lerp(FATHI, (t - 0.5) * 2);
+}
+const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3); };
+function smooth(rings, K) {
+  const out = [], n = rings.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = rings[Math.max(i - 1, 0)], p1 = rings[i], p2 = rings[i + 1], p3 = rings[Math.min(i + 2, n - 1)];
+    for (let k = 0; k < K; k++) {
+      const r = {}; for (const f in p1) r[f] = cr(p0[f] ?? p1[f], p1[f], p2[f] ?? p1[f], p3[f] ?? p2[f], k / K);
+      out.push(r);
+    }
+  }
+  out.push({...rings[n - 1]});
+  return out;
+}
+/** Трубка з кілець {y, rx, zf, zb, fat}: еліпс, спереду радіус zf, ззаду zb. */
+function loft(rings, mode, seg = 30) {
+  const R = smooth(rings, 5), pos = [], col = [], idx = [], c = new THREE.Color();
+  for (const r of R) for (let j = 0; j <= seg; j++) {
+    const a = j / seg * Math.PI * 2, sn = Math.sin(a), cs = Math.cos(a);
+    pos.push((r.cx || 0) + cs * r.rx, r.y, (r.cz || 0) + sn * (sn >= 0 ? r.zf : r.zb));
+    tone(c, r.fat || 0, mode); col.push(c.r, c.g, c.b);
+  }
+  const L = seg + 1;
+  for (let i = 0; i < R.length - 1; i++) for (let j = 0; j < seg; j++) { const a = i * L + j, b = a + L; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  // нормалі мають дивитися назовні — інакше розвертаємо трикутники
+  const mid = Math.floor(R.length / 2) * L, n = g.attributes.normal, p = g.attributes.position, r = R[Math.floor(R.length / 2)];
+  if (n.getX(mid) * (p.getX(mid) - (r.cx || 0)) + n.getZ(mid) * (p.getZ(mid) - (r.cz || 0)) < 0) {
+    for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+    g.setIndex(idx); g.computeVertexNormals();
+  }
+  return g;
+}
+const sphereBase = new THREE.SphereGeometry(1, 28, 18);
+const colored = {};
+function sphereGeo(hex) {
+  if (colored[hex]) return colored[hex];
+  const g = sphereBase.clone(), c = new THREE.Color(hex), n = g.attributes.position.count, arr = [];
+  for (let i = 0; i < n; i++) arr.push(c.r, c.g, c.b);
+  g.setAttribute('color', new THREE.Float32BufferAttribute(arr, 3));
+  return (colored[hex] = g);
+}
+const cyl = new THREE.CylinderGeometry(1, 1, 1, 12);
+const torusBase = new THREE.TorusGeometry(1, 0.05, 6, 40);
+
+const skinMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.62, metalness: 0});
+const fresnel = color => new THREE.ShaderMaterial({
+  uniforms: {c: {value: new THREE.Color(color)}, o: {value: 0.9}},
+  vertexShader: 'varying vec3 vN;varying vec3 vV;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=normalize(-mv.xyz);gl_Position=projectionMatrix*mv;}',
+  fragmentShader: 'uniform vec3 c;uniform float o;varying vec3 vN;varying vec3 vV;void main(){float f=pow(1.-abs(dot(normalize(vN),normalize(vV))),2.2);gl_FragColor=vec4(c*(.25+f*1.3),(.06+f)*o);}',
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+});
+const xraySkin = fresnel('#a9d8ff'), ghostMat = fresnel('#3ddc97');
+ghostMat.depthTest = false; ghostMat.uniforms.o.value = 0.55;
+const boneMat = new THREE.MeshBasicMaterial({color: 0xcfe9ff, transparent: true, opacity: 0.85});
+const heat = n => n < 6 ? '#4aa3ff' : n < 10 ? '#38d0c8' : n <= 20 ? '#3ddc97' : '#ffb547';
+const heatLabel = n => n < 6 ? 'мало' : n < 10 ? 'помірно' : n <= 20 ? 'оптимально' : 'багато';
+const muscleMats = {};
+function muscleMat(group, mode) {
+  const color = mode === 'muscle' ? heat(S.sets[group]) : '#ff6b5b';
+  const keyName = group + color + mode;
+  if (!muscleMats[keyName]) muscleMats[keyName] = new THREE.MeshStandardMaterial({color, roughness: 0.45, emissive: color, emissiveIntensity: mode === 'xray' ? 0.35 : 0.12, transparent: mode === 'xray', opacity: mode === 'xray' ? 0.55 : 1});
+  return muscleMats[keyName];
+}
+
+/** Будує тіло. P: {fem, m, f, k}. opts.skinOnly — лише шкіра (для прогнозу). */
+function buildBody(P, mode, opts = {}) {
+  const {fem, m: M, f: F} = P, g = new THREE.Group(), skin = [], muscles = [], bones = [];
+  const mW = 1 + (M - 1) * 0.3, mL = 1 + (M - 1) * 0.85;
+  const fb = (fem ? 0.05 : 0.085) * F, fw = (fem ? 0.035 : 0.05) * F, fh = (fem ? 0.07 : 0.028) * F, fc = (fem ? 0.03 : 0.024) * F, fbk = (fem ? 0.026 : 0.03) * F;
+  const skinMesh = (geo, parent = g) => { const me = new THREE.Mesh(geo, skinMat); parent.add(me); skin.push(me); return me; };
+  const blob = (parent, x, y, z, sx, sy, sz, hex = '#c48c6c', fatV = 0) => {
+    const c = new THREE.Color(); tone(c, fatV, mode);
+    const me = skinMesh(sphereGeo(mode === 'fat' ? '#' + c.getHexString() : hex), parent);
+    me.position.set(x, y, z); me.scale.set(sx, sy, sz); return me;
+  };
+  const muscle = (parent, group, x, y, z, sx, sy, sz, rz = 0) => {
+    if (opts.skinOnly) return;
+    const me = new THREE.Mesh(sphereBase, muscleMat(group, mode)); me.position.set(x, y, z); me.scale.set(sx, sy, sz); me.rotation.z = rz; parent.add(me); muscles.push(me);
+  };
+  const bone = (parent, x1, y1, z1, x2, y2, z2, r) => {
+    if (opts.skinOnly) return;
+    const a = new THREE.Vector3(x1, y1, z1), b = new THREE.Vector3(x2, y2, z2), d = b.clone().sub(a), me = new THREE.Mesh(cyl, boneMat);
+    me.position.copy(a).add(b).multiplyScalar(0.5); me.scale.set(r, d.length(), r);
+    me.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); parent.add(me); bones.push(me);
+  };
+
+  // Тулуб
+  const bust = fem ? 0.03 + 0.03 * F : 0;
+  skinMesh(loft([
+    {y: 0.80, rx: 0.125 + fh * 0.5, zf: 0.085, zb: 0.09 + fbk * 0.5, fat: fh},
+    {y: 0.87, rx: (fem ? 0.186 : 0.168) + fh, zf: 0.095 + fb * 0.25, zb: (fem ? 0.125 : 0.112) * mW + (fem ? 0.05 : 0.03) * F, fat: fh + fbk},
+    {y: 0.95, rx: (fem ? 0.172 : 0.162) + fh * 0.6 + fw * 0.4, zf: 0.094 + fb * 0.55, zb: 0.1 + fbk, fat: fb * 0.6 + fh * 0.4},
+    {y: 1.04, rx: (fem ? 0.134 : 0.147) * mW + fw, zf: 0.09 + fb, zb: 0.09 + fbk * 0.8, fat: fb},
+    {y: 1.12, rx: 0.15 * mL + fw * 0.7, zf: 0.097 * M + fb * 0.6, zb: 0.098 * M + fbk, fat: fb * 0.7},
+    {y: 1.21, rx: (fem ? 0.148 : 0.163) * mL + fc * 0.6, zf: (fem ? 0.104 : 0.116 * M) + fc + bust, zb: 0.104 * M + fbk * 0.6, fat: fc},
+    {y: 1.29, rx: (fem ? 0.15 : 0.172) * mL + fc * 0.4, zf: 0.108 * M + bust * 0.4, zb: 0.1 * M, fat: fc * 0.6},
+    {y: 1.37, rx: (fem ? 0.138 : 0.158) * M, zf: 0.088, zb: 0.086, fat: fc * 0.3},
+    {y: 1.42, rx: (fem ? 0.104 : 0.122) * (1 + (M - 1) * 0.6), zf: 0.062, zb: 0.07 * M, fat: 0},
+    {y: 1.465, rx: (fem ? 0.066 : 0.074) * (1 + (M - 1) * 0.4), zf: 0.058, zb: 0.064, fat: 0},
+    {y: 1.56, rx: (fem ? 0.054 : 0.062) * (1 + (M - 1) * 0.4), zf: 0.056, zb: 0.058, fat: 0}
+  ], mode));
+  // Голова
+  blob(g, 0, 1.655, 0.008, 0.078, 0.112, 0.094);
+  muscle(g, 'chest', 0.072, 1.245, 0.072 * M + fc * 0.4, 0.074 * M, 0.056 * M, 0.034 * M, 0.15);
+  muscle(g, 'chest', -0.072, 1.245, 0.072 * M + fc * 0.4, 0.074 * M, 0.056 * M, 0.034 * M, -0.15);
+  for (let r = 0; r < 3; r++) for (const sx of [-1, 1]) muscle(g, 'abs', sx * 0.03, 1.02 + r * 0.06, 0.075 + fb * 0.3 + r * 0.004, 0.026, 0.026, 0.014);
+  for (const sx of [-1, 1]) {
+    muscle(g, 'abs', sx * 0.11, 1.05, 0.035, 0.032, 0.085, 0.05, sx * -0.12);
+    muscle(g, 'back', sx * 0.108 * mL, 1.19, -0.048, 0.055 * M, 0.14, 0.06, sx * 0.28);
+    muscle(g, 'glutes', sx * 0.072, 0.875, -0.06 - 0.01 * M, 0.082 * M, 0.082, 0.065 * M);
+  }
+  muscle(g, 'back', 0, 1.40, -0.035, 0.11 * M, 0.05, 0.05);
+  // Кістки: череп, хребет, ребра, таз, ключиці
+  if (!opts.skinOnly) {
+    const skull = new THREE.Mesh(sphereBase, boneMat); skull.position.set(0, 1.665, 0.004); skull.scale.set(0.064, 0.085, 0.078); g.add(skull); bones.push(skull);
+    for (let i = 0; i < 16; i++) { const y = 0.9 + i * 0.04; bone(g, 0, y, -0.05, 0, y + 0.028, -0.05, 0.012); }
+    for (let i = 0; i < 6; i++) { const t = new THREE.Mesh(torusBase, boneMat); t.position.set(0, 1.13 + i * 0.045, 0.01); t.rotation.x = Math.PI / 2 + 0.25; const w = 0.1 + Math.sin((i + 1) / 7 * Math.PI) * 0.035; t.scale.set(w, w * 0.78, 0.25); g.add(t); bones.push(t); }
+    const pelvis = new THREE.Mesh(torusBase, boneMat); pelvis.position.set(0, 0.9, 0); pelvis.rotation.x = Math.PI / 2 - 0.3; pelvis.scale.set(0.125, 0.09, 0.5); g.add(pelvis); bones.push(pelvis);
+    for (const sx of [-1, 1]) bone(g, sx * 0.02, 1.44, 0.03, sx * 0.17, 1.43, 0.0, 0.008);
+  }
+
+  // Руки
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Group(); arm.position.set(sx * (fem ? 0.16 : 0.174) * (1 + (M - 1) * 0.4), 1.375, 0); arm.rotation.z = sx * 0.6; g.add(arm);
+    skinMesh(loft([
+      {y: 0.0, rx: 0.052, zf: 0.05, zb: 0.05, fat: 0},
+      {y: -0.04, rx: 0.06 * M + 0.008 * F, zf: 0.058 * M, zb: 0.058 * M, fat: 0.01 * F},
+      {y: -0.1, rx: 0.05 * M + 0.013 * F, zf: 0.05 * M + 0.008 * F, zb: 0.05 * M + 0.014 * F, fat: 0.014 * F},
+      {y: -0.17, rx: 0.046 * M + 0.016 * F, zf: 0.05 * M + 0.008 * F, zb: 0.046 * M + 0.02 * F, fat: 0.02 * F},
+      {y: -0.25, rx: 0.042 * M + 0.012 * F, zf: 0.042 * M, zb: 0.042 * M + 0.012 * F, fat: 0.014 * F},
+      {y: -0.31, rx: 0.037 + 0.005 * F, zf: 0.036, zb: 0.038, fat: 0.006 * F}
+    ], mode), arm);
+    muscle(arm, 'shoulders', 0, -0.035, 0, 0.062 * M, 0.072 * M, 0.06 * M);
+    muscle(arm, 'arms', 0, -0.17, 0.022, 0.034 * M, 0.08, 0.034 * M);
+    muscle(arm, 'arms', 0, -0.15, -0.024, 0.036 * M, 0.09, 0.034 * M);
+    bone(arm, 0, 0, 0, 0, -0.3, 0, 0.014);
+    const fore = new THREE.Group(); fore.position.set(0, -0.3, 0); fore.rotation.z = sx * -0.08; arm.add(fore);
+    skinMesh(loft([
+      {y: 0.01, rx: 0.037, zf: 0.036, zb: 0.038, fat: 0},
+      {y: -0.05, rx: 0.044 * M + 0.006 * F, zf: 0.04 * M, zb: 0.042 * M + 0.005 * F, fat: 0.006 * F},
+      {y: -0.14, rx: 0.035 * M + 0.003 * F, zf: 0.032, zb: 0.033, fat: 0.003 * F},
+      {y: -0.24, rx: 0.027, zf: 0.022, zb: 0.022, fat: 0},
+      {y: -0.27, rx: 0.025, zf: 0.02, zb: 0.02, fat: 0}
+    ], mode), fore);
+    muscle(fore, 'arms', 0, -0.075, 0, 0.034 * M, 0.085, 0.031 * M);
+    bone(fore, 0, 0, 0, 0, -0.26, 0, 0.011);
+    blob(fore, 0, -0.33, 0.006, 0.026, 0.078, 0.042);
+  }
+
+  // Ноги
+  for (const sx of [-1, 1]) {
+    const leg = new THREE.Group(); leg.position.set(sx * (fem ? 0.096 : 0.09), 0.875, 0); leg.rotation.z = sx * 0.05; g.add(leg);
+    const tf = (fem ? 0.045 : 0.022) * F;
+    skinMesh(loft([
+      {y: 0.03, rx: 0.088 + tf, zf: 0.085 + tf * 0.5, zb: 0.09 + tf, fat: tf},
+      {y: -0.06, rx: 0.092 * M + tf, zf: 0.09 * M + tf * 0.6, zb: 0.09 * M + tf, fat: tf},
+      {y: -0.2, rx: 0.08 * M + tf * 0.8, zf: 0.08 * M + tf * 0.4, zb: 0.076 * M + tf * 0.7, fat: tf * 0.8},
+      {y: -0.34, rx: 0.062 * M + tf * 0.4, zf: 0.064 * M, zb: 0.058 * M, fat: tf * 0.4},
+      {y: -0.44, rx: 0.05, zf: 0.05, zb: 0.046, fat: 0}
+    ], mode), leg);
+    muscle(leg, 'legs', 0, -0.2, 0.032, 0.068 * M, 0.17, 0.056 * M);
+    muscle(leg, 'legs', 0, -0.2, -0.034, 0.058 * M, 0.16, 0.048 * M);
+    bone(leg, 0, 0, 0, 0, -0.43, 0, 0.017);
+    const shin = new THREE.Group(); shin.position.set(0, -0.43, 0); shin.rotation.z = sx * -0.04; leg.add(shin);
+    skinMesh(loft([
+      {y: 0.01, rx: 0.05, zf: 0.048, zb: 0.048, fat: 0},
+      {y: -0.09, rx: 0.052 * M + 0.005 * F, zf: 0.046, zb: 0.062 * M + 0.006 * F, fat: 0.006 * F},
+      {y: -0.2, rx: 0.044 * M, zf: 0.04, zb: 0.048 * M, fat: 0.003 * F},
+      {y: -0.34, rx: 0.031, zf: 0.03, zb: 0.03, fat: 0},
+      {y: -0.42, rx: 0.03, zf: 0.03, zb: 0.03, fat: 0}
+    ], mode), shin);
+    muscle(shin, 'legs', 0, -0.11, -0.03, 0.044 * M, 0.1, 0.042 * M);
+    bone(shin, 0, 0, 0, 0, -0.41, 0, 0.014);
+    blob(shin, 0, -0.445, 0.06, 0.045, 0.034, 0.12);
+  }
+  // ставимо стопи на платформу
+  g.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(g);
+  g.position.y = -box.min.y;
+  g.scale.set(Math.sqrt(P.k), P.k, Math.sqrt(P.k));
+  g.position.y *= P.k;
+  return {g, skin, muscles, bones};
+}
+
+let body = null, ghost = null, shown = null, target = null, ghostShape = null;
+function disposeGroup(grp) { grp.traverse(o => { if (o.isMesh && o.geometry !== sphereBase && o.geometry !== cyl && o.geometry !== torusBase && !Object.values(colored).includes(o.geometry)) o.geometry.dispose(); }); }
+function applyMode(b) {
+  const mode = S.mode;
+  b.skin.forEach(me => { me.material = mode === 'xray' || mode === 'muscle' ? xraySkin : skinMat; });
+  b.muscles.forEach(me => { me.visible = mode === 'xray' || mode === 'muscle'; });
+  b.bones.forEach(me => { me.visible = mode === 'xray'; });
+}
+function rebuild() {
+  if (!renderer) return;
+  if (body) { root.remove(body.g); disposeGroup(body.g); }
+  body = buildBody(shown, S.mode); applyMode(body); root.add(body.g);
+}
+function rebuildGhost() {
+  if (!renderer) return;
+  if (ghost) { root.remove(ghost.g); disposeGroup(ghost.g); ghost = null; }
+  if (!S.ghost || S.weeks <= 0 || !ghostShape) return;
+  ghost = buildBody(ghostShape, 'skin', {skinOnly: true});
+  ghost.skin.forEach(me => { me.material = ghostMat; me.renderOrder = 2; });
+  root.add(ghost.g);
+}
+
+// Камера й обертання
+let rotY = 0.5, tilt = 0.12, dist = 4.6, lastTouch = 0;
+const pointers = new Map();
+let pinch0 = 0, dist0 = dist;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x: e.clientX, y: e.clientY}); lastTouch = performance.now(); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = dist; } });
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  lastTouch = performance.now();
+  if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch0) dist = clamp(dist0 * pinch0 / d, 2.2, 7); return; }
+  rotY += (e.clientX - p.x) * 0.01; tilt = clamp(tilt + (e.clientY - p.y) * 0.004, -0.25, 0.6); p.x = e.clientX; p.y = e.clientY;
+});
+const up = e => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch0 = 0; };
+canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('wheel', e => { e.preventDefault(); dist = clamp(dist * (1 + e.deltaY * 0.001), 2.2, 7); lastTouch = performance.now(); }, {passive: false});
+
+function size() {
+  if (!renderer) return;
+  const w = fig.clientWidth, h = fig.clientHeight;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(size); ro.observe(fig);
+
+let prev = performance.now();
+function frame(now) {
+  const dt = Math.min((now - prev) / 1000, 0.05); prev = now;
+  if (!reduced && now - lastTouch > 3500) rotY += dt * 0.35;
+  if (target && shown) {
+    const d = Math.abs(target.m - shown.m) + Math.abs(target.f - shown.f) + Math.abs(target.k - shown.k);
+    if (d > 0.002 || shown.fem !== target.fem) { shown = d > 0.002 ? lerpShape(shown, target, 0.2) : {...target}; rebuild(); }
+  }
+  root.rotation.y = rotY;
+  const h = 1.78 * (target ? target.k : 1), cy = h * 0.52;
+  camera.position.set(0, cy + Math.sin(tilt) * dist, Math.cos(tilt) * dist); camera.lookAt(0, cy, 0);
+  scanRing.visible = S.mode === 'xray';
+  if (scanRing.visible) scanRing.position.y = (reduced ? 0.55 : (Math.sin(now / 900) * 0.5 + 0.5)) * h;
+  if (body && !reduced) body.g.children[0].scale.z = 1 + Math.sin(now / 700) * 0.012;
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ---------- Інтерфейс ----------
+const SL = {
+  age: ["Вік", 14, 80, 1, "р."], height: ["Зріст", 145, 210, 1, "см"], weight: ["Вага", 40, 160, 0.5, "кг"],
+  waist: ["Талія (на рівні пупка)", 55, 150, 0.5, "см"], neck: ["Шия", 26, 52, 0.5, "см"], hips: ["Стегна (найширше місце)", 70, 150, 0.5, "см"]
+};
+const sliderHTML = (id, [label, min, max, step, unit], value) =>
+  `<div class="row"><label for="s-${id}">${label}</label><span class="val" id="v-${id}">${fmt(value)} ${unit}</span><input type="range" id="s-${id}" min="${min}" max="${max}" step="${step}" value="${value}"></div>`;
+function renderSliders() {
+  const keys = ['age', 'height', 'weight', 'waist', 'neck'].concat(S.sex === 'f' ? ['hips'] : []);
+  $('#sliders').innerHTML = keys.map(k => sliderHTML(k, SL[k], S[k])).join('');
+  keys.forEach(k => $('#s-' + k).addEventListener('input', e => { S[k] = +e.target.value; $('#v-' + k).textContent = fmt(S[k]) + ' ' + SL[k][4]; update(); }));
+  $('#presets').innerHTML = PRESETS[S.sex].map(([n], i) => `<button class="btn small" data-p="${i}">${n}</button>`).join('');
+  document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { Object.assign(S, PRESETS[S.sex][+b.dataset.p][1]); S.bfManual = false; S.muscleBias = 0; $('#bfManual').checked = false; renderSliders(); update(); });
+  $('#bfRow').innerHTML = S.bfManual ? sliderHTML('bf', ["% жиру", 4, 50, 0.5, "%"], S.bf) : '';
+  if (S.bfManual) $('#s-bf').addEventListener('input', e => { S.bf = +e.target.value; $('#v-bf').textContent = fmt(S.bf) + ' %'; update(); });
+}
+const FC = {intake: ["Калорій на день", 1200, 4500, 50, "ккал"], days: ["Силових тренувань на тиждень", 0, 6, 1, ""], weeks: ["Через скільки тижнів", 0, 26, 1, "тиж"]};
+function renderForecastSliders() {
+  $('#fcSliders').innerHTML = Object.keys(FC).map(k => sliderHTML(k, FC[k], S[k])).join('');
+  Object.keys(FC).forEach(k => $('#s-' + k).addEventListener('input', e => { S[k] = +e.target.value; $('#v-' + k).textContent = fmt(S[k]) + ' ' + FC[k][4]; update(); }));
+}
+function renderMuscleSliders() {
+  $('#musSliders').innerHTML = GROUPS.map(([k, n]) => `<div class="row"><label for="s-m-${k}">${n} · <span id="m-${k}">${S.sets[k]}</span> підх.</label><span class="badge" id="b-${k}" style="background:${heat(S.sets[k])}">${heatLabel(S.sets[k])}</span><input type="range" id="s-m-${k}" min="0" max="30" value="${S.sets[k]}"></div>`).join('');
+  GROUPS.forEach(([k]) => $('#s-m-' + k).addEventListener('input', e => {
+    S.sets[k] = +e.target.value; $('#m-' + k).textContent = S.sets[k];
+    const b = $('#b-' + k); b.textContent = heatLabel(S.sets[k]); b.style.background = heat(S.sets[k]);
+    if (body) applyMuscleColors(); save();
+  }));
+}
+function applyMuscleColors() { if (body) { rebuild(); } }
+
+function legend() {
+  const L = $('#legend');
+  if (S.mode === 'skin') L.innerHTML = '<b>Тіло</b><br>форма з ваших замірів';
+  if (S.mode === 'xray') L.innerHTML = '<b>Рентген</b><br><span class="chip"><i class="dot" style="background:var(--ice)"></i>кістки</span><span class="chip"><i class="dot" style="background:var(--coral)"></i>м\'язи</span>';
+  if (S.mode === 'muscle') L.innerHTML = '<b>Навантаження</b><br>' + [['#4aa3ff', 'мало'], ['#38d0c8', 'помірно'], ['#3ddc97', 'оптимально'], ['#ffb547', 'багато']].map(([c, t]) => `<span class="chip"><i class="dot" style="background:${c}"></i>${t}</span>`).join('');
+  if (S.mode === 'fat') L.innerHTML = '<b>Жирова тканина</b><br><span class="chip"><i class="dot" style="background:#c99272"></i>менше</span><span class="chip"><i class="dot" style="background:#ffb547"></i>більше</span><span class="chip"><i class="dot" style="background:#ff6a3d"></i>найбільше</span>';
+}
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+function setMode(mode) {
+  S.mode = mode;
+  document.querySelectorAll('#modes button').forEach(x => x.setAttribute('aria-pressed', x.dataset.mode === mode));
+  legend(); rebuild(); save();
+}
+document.querySelectorAll('#sex button').forEach(b => b.onclick = () => {
+  S.sex = b.dataset.sex; document.querySelectorAll('#sex button').forEach(x => x.setAttribute('aria-pressed', x.dataset.sex === S.sex));
+  Object.assign(S, PRESETS[S.sex][1][1]); renderSliders(); update();
+});
+$('#bfManual').onchange = e => { S.bfManual = e.target.checked; if (S.bfManual) S.bf = Math.round(navyBF(S) * 2) / 2; renderSliders(); update(); };
+$('#protein').onchange = e => { S.protein = e.target.checked; update(); };
+$('#ghost').onchange = e => { S.ghost = e.target.checked; rebuildGhost(); save(); };
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  ['measure', 'forecast', 'muscles', 'photos'].forEach(t => $('#tab-' + t).hidden = t !== b.dataset.tab);
+  if (b.dataset.tab === 'muscles' && S.mode !== 'muscle') setMode('muscle');
+});
+
+function statHTML(k, v, d, cls) { return `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div>${d ? `<div class="d ${cls}">${d}</div>` : ''}</div>`; }
+const delta = (a, unit, goodDown) => { if (Math.abs(a) < 0.05) return ['', '']; return [(a > 0 ? '+' : '−') + fmt(Math.abs(a)) + ' ' + unit, (a < 0) === goodDown ? 'down' : 'up']; };
+let lastForecast = null;
+function update() {
+  const c = comp(S), f = forecast(S);
+  lastForecast = {c, f};
+  const show = S.weeks > 0;
+  const dW = delta(f.weight - c.weight, 'кг', true), dB = delta(f.bf - c.bf, '%', true), dL = delta(f.lean - c.lean, 'кг', false);
+  $('#stats').innerHTML = [
+    statHTML('% жиру', fmt(c.bf) + '%', show ? 'прогноз ' + fmt(f.bf) + '%' : '', show ? dB[1] : ''),
+    statHTML('Вага', fmt(c.weight) + ' кг', show ? dW[0] : '', dW[1]),
+    statHTML('Жир', fmt(c.fat) + ' кг', '', ''),
+    statHTML("Суха маса", fmt(c.lean) + ' кг', show ? dL[0] : '', dL[1]),
+    statHTML('FFMI', fmt(c.ffmi), c.ffmi < 17 ? 'нижче середнього' : c.ffmi < 20 ? 'середній' : c.ffmi < 23 ? 'тренований' : 'дуже високий', ''),
+    statHTML('ІМТ', fmt(c.bmi), '', '')
+  ].join('');
+  const t = Math.round(tdee(S, S.weight)), diff = S.intake - t;
+  $('#fcOut').innerHTML = [
+    statHTML('Через ' + S.weeks + ' тиж: вага', fmt(f.weight) + ' кг', dW[0], dW[1]),
+    statHTML('% жиру', fmt(f.bf) + '%', dB[0], dB[1]),
+    statHTML('Суха маса', fmt(f.lean) + ' кг', dL[0], dL[1]),
+    statHTML('Витрата за день', t + ' ккал', (diff > 0 ? 'профіцит +' : 'дефіцит −') + Math.abs(diff) + ' ккал', diff > 0 ? 'up' : 'down')
+  ].join('');
+  $('#fcNote').textContent = 'Розрахунок: 7700 ккал ≈ 1 кг жиру; приріст м\'язів обмежений вашим рівнем тренованості (FFMI) і кількістю тренувань. Реальні зміни залежать від сну, генетики й точності підрахунку.';
+  $('#bfNote').textContent = S.bfManual ? 'Ручне значення має пріоритет над формулою.' : 'Відсоток жиру — за формулою ВМС США (талія, шия' + (S.sex === 'f' ? ', стегна' : '') + ', зріст). Похибка близько ±3–4%.';
+  $('#ghostInfo').textContent = show ? `Прогноз через ${S.weeks} тиж: ${fmt(f.weight)} кг, ${fmt(f.bf)}% жиру` : 'Прогноз: оберіть кількість тижнів';
+  target = shape(S, c);
+  if (!shown) { shown = {...target}; rebuild(); }
+  const g = {...S}; ghostShape = shape(g, comp(g, f.weight, f.bf));
+  rebuildGhost();
+  save();
+}
+
+// ---------- Claude ----------
+let sample = null, db = null, assets = null, user = null, uid = null, stateDoc = null;
+const aiErr = e => {
+  const code = e && e.code;
+  if (code === 'not_granted') return 'Доступ до Claude для цієї сторінки не надано.';
+  if (code === 'rate_limited') return 'Забагато запитів. Спробуйте за хвилину.';
+  if (code === 'images_unavailable') return 'Аналіз фото недоступний у цьому перегляді.';
+  if (code === 'refused') return 'Claude відмовився аналізувати це фото.';
+  return 'Не вдалося отримати відповідь: ' + ((e && e.message) || 'помилка');
+};
+function setAI(el, text, err) { el.textContent = text; el.classList.toggle('err', !!err); }
+$('#explain').onclick = async () => {
+  const out = $('#fcAI');
+  if (!sample) return setAI(out, 'Claude доступний, коли сторінку відкрито в claude.ai.', true);
+  const {c, f} = lastForecast;
+  const prompt = `Ти тренер і нутриціолог. Поясни українською, коротко (5–7 речень, без заголовків і таблиць), що станеться з тілом людини і чому.
+Дані: ${S.sex === 'm' ? 'чоловік' : 'жінка'}, ${S.age} р., зріст ${S.height} см, вага ${fmt(c.weight)} кг, жир ${fmt(c.bf)}%, суха маса ${fmt(c.lean)} кг, FFMI ${fmt(c.ffmi)}.
+План: ${S.intake} ккал на день (витрата ≈ ${Math.round(tdee(S, S.weight))} ккал), ${S.days} силових тренувань на тиждень, білка ${S.protein ? 'достатньо' : 'мало'}.
+Прогноз моделі через ${S.weeks} тижнів: вага ${fmt(f.weight)} кг, жир ${fmt(f.bf)}%, суха маса ${fmt(f.lean)} кг.
+Скажи, наскільки реалістичний прогноз, що змінилося б у вигляді (талія, плечі, рельєф), і дай 2 конкретні поради, як покращити результат. Не обіцяй точних цифр.`;
+  setAI(out, 'Claude думає…');
+  try { await sample(prompt, {onText: ({text}) => setAI(out, text)}); } catch (e) { setAI(out, aiErr(e), true); }
+};
+
+// ---------- Збереження стану ----------
+let saveTimer = null, loaded = false;
+function save() {
+  if (!loaded) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const {mode, ...rest} = S; const data = {...rest, mode};
+    if (stateDoc) stateDoc.set(data).catch(() => {});
+    else try { localStorage.setItem('forma3d', JSON.stringify(data)); } catch (e) {}
+  }, 800);
+}
+function restore(data) {
+  if (!data) return;
+  for (const k of Object.keys(S)) if (k in data && typeof data[k] === typeof S[k]) S[k] = k === 'sets' ? {...S.sets, ...data.sets} : data[k];
+}
+
+// ---------- Фото ----------
+let photos = [], selA = null, selB = null, pickedBlob = null, deleteArm = null, pickNext = 'A';
+const blobCache = new Map();
+$('#pDate').value = today();
+function downscale(file, max = 1280) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+      cv.toBlob(b => b ? res(b) : rej(new Error('blob')), 'image/jpeg', 0.84);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Не вдалося відкрити фото')); };
+    img.src = url;
+  });
+}
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { pickedBlob = await downscale(f); $('#pickText').textContent = '✓ Фото обрано — ' + f.name.slice(0, 28); $('#save').disabled = false; }
+  catch (err) { $('#pickText').textContent = 'Не вдалося відкрити фото, спробуйте інше'; }
+};
+$('#upForm').onsubmit = async e => {
+  e.preventDefault(); if (!pickedBlob) return;
+  const btn = $('#save'); btn.disabled = true; btn.textContent = 'Зберігаю…';
+  const entry = {date: $('#pDate').value || today(), weight: +$('#pWeight').value || 0, pose: $('#pPose').value, createdAt: Date.now()};
+  try {
+    if (assets && db && uid) {
+      const up = await assets.upload(pickedBlob);
+      entry.assetId = up.id; entry.url = up.url;
+      blobCache.set(up.id, pickedBlob);
+      await db.collection(`data/users/${uid}/body/photos`).add(entry);
+    } else {
+      entry.assetId = 'local-' + entry.createdAt; entry.url = URL.createObjectURL(pickedBlob); entry.id = entry.assetId;
+      blobCache.set(entry.assetId, pickedBlob); photos.push(entry); renderGallery();
+    }
+    pickedBlob = null; $('#file').value = ''; $('#pickText').textContent = '＋ Обрати або зробити фото'; $('#pWeight').value = '';
+  } catch (err) { setAI($('#phAI'), 'Не вдалося зберегти фото: ' + (err.message || err.code || 'помилка'), true); }
+  btn.textContent = 'Зберегти фото'; btn.disabled = !pickedBlob;
+};
+const poseName = p => ({front: 'спереду', side: 'збоку', back: 'ззаду'}[p] || '');
+function renderGallery() {
+  photos.sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  const G = $('#gallery');
+  if (!photos.length) { G.innerHTML = '<div class="empty">Ще немає фото. Робіть знімки в однаковому світлі й позі раз на 2–4 тижні — так зміни видно найкраще.</div>'; $('#cmp').innerHTML = ''; return; }
+  if (!photos.find(p => p.id === selA)) selA = photos[0].id;
+  if (!photos.find(p => p.id === selB)) selB = photos[photos.length - 1].id;
+  G.innerHTML = '<p class="note">Торкніться фото: перше — «було», друге — «стало».</p><div class="strip">' + photos.map(p => {
+    const sel = p.id === selA ? 'A' : p.id === selB ? 'B' : '';
+    const src = p.url && (p.url.startsWith('/_blob/') || p.url.startsWith('blob:') || p.url.startsWith('https://')) ? p.url : '/_blob/' + p.assetId;
+    return `<button class="thumb" data-id="${esc(p.id)}" data-sel="${sel}"><img alt="" src="${esc(src)}"><span>${esc(p.date)}${p.weight ? ' · ' + esc(fmt(p.weight)) + ' кг' : ''}</span></button>`;
+  }).join('') + '</div>';
+  G.querySelectorAll('.thumb').forEach(b => b.onclick = () => { if (pickNext === 'A') selA = b.dataset.id; else selB = b.dataset.id; pickNext = pickNext === 'A' ? 'B' : 'A'; renderGallery(); });
+  renderCompare();
+}
+const srcOf = p => p.url && (p.url.startsWith('/_blob/') || p.url.startsWith('blob:') || p.url.startsWith('https://')) ? p.url : '/_blob/' + p.assetId;
+function renderCompare() {
+  const A = photos.find(p => p.id === selA), B = photos.find(p => p.id === selB);
+  if (!A || !B) return;
+  const days = Math.round((new Date(B.date) - new Date(A.date)) / 864e5);
+  const dw = A.weight && B.weight ? ` · ${B.weight - A.weight > 0 ? '+' : '−'}${fmt(Math.abs(B.weight - A.weight))} кг` : '';
+  $('#cmp').innerHTML = `<div class="compare" id="cmpBox"><img alt="Було" src="${esc(srcOf(A))}"><img class="over" alt="Стало" src="${esc(srcOf(B))}"><div class="bar"></div><span class="lab la">${esc(A.date)}</span><span class="lab lb">${esc(B.date)}</span></div>
+  <div class="row"><label for="cut">Було ↔ стало</label><span class="val">${days >= 0 ? days : 0} дн.${dw}</span><input type="range" id="cut" min="0" max="100" value="50"></div>
+  <div class="actions"><button class="btn primary" id="whatChanged">Що змінилось (Claude)</button><button class="btn" id="buildFrom">Зібрати модель з «стало»</button><button class="btn" id="delB">Видалити «стало»</button></div>`;
+  $('#cut').oninput = e => $('#cmpBox').style.setProperty('--cut', e.target.value + '%');
+  $('#whatChanged').onclick = () => compareAI(A, B);
+  $('#buildFrom').onclick = () => buildFromPhoto(B);
+  $('#delB').onclick = () => removePhoto(B, $('#delB'));
+}
+async function blobOf(p) {
+  if (blobCache.has(p.assetId)) return blobCache.get(p.assetId);
+  const r = await fetch(srcOf(p)); if (!r.ok) throw new Error('Не вдалося прочитати фото');
+  const b = await r.blob(); blobCache.set(p.assetId, b); return b;
+}
+async function compareAI(A, B) {
+  const out = $('#phAI');
+  if (!sample) return setAI(out, 'Claude доступний, коли сторінку відкрито в claude.ai.', true);
+  setAI(out, 'Claude порівнює фото…');
+  try {
+    const imgs = [await blobOf(A), await blobOf(B)];
+    const prompt = `Ти тренер і спеціаліст із композиції тіла. Два фото однієї людини (${S.sex === 'm' ? 'чоловік' : 'жінка'}, зріст ${S.height} см).
+Фото 1 — «було», ${A.date}${A.weight ? ', вага ' + A.weight + ' кг' : ''}, ракурс ${poseName(A.pose)}. Фото 2 — «стало», ${B.date}${B.weight ? ', вага ' + B.weight + ' кг' : ''}, ракурс ${poseName(B.pose)}.
+Українською, коротко, списками з «•», без заголовків: 1) що помітно змінилось (талія, живіт, плечі, руки, спина, ноги, рельєф, постава); 2) орієнтовний % жиру на кожному фото діапазоном; 3) що це означає для прогресу; 4) дві поради. Описуй лише те, що видно; якщо світло чи ракурс різні — скажи, що це заважає порівнянню. Без оцінок зовнішності, лише про форму й прогрес.`;
+    await sample(prompt, {images: imgs, onText: ({text}) => setAI(out, text)});
+  } catch (e) { setAI(out, aiErr(e), true); }
+}
+async function buildFromPhoto(P) {
+  const out = $('#phAI');
+  if (!sample) return setAI(out, 'Claude доступний, коли сторінку відкрито в claude.ai.', true);
+  setAI(out, 'Claude оцінює форму за фото…');
+  try {
+    const r = await sample.json(`На фото людина: ${S.sex === 'm' ? 'чоловік' : 'жінка'}, зріст ${S.height} см, вага ${P.weight || S.weight} кг, ракурс ${poseName(P.pose)}.
+Оціни композицію тіла для 3D-моделі. Відповідай лише JSON без пояснень:
+{"body_fat_pct": число, "waist_cm": число, "neck_cm": число, "hips_cm": число, "muscle_level": ціле 1-5 (1 — мало м'язів, 3 — середньо, 5 — дуже багато), "note": "1–2 речення українською: на чому базується оцінка"}`, {images: [await blobOf(P)]});
+    if (!r || typeof r.body_fat_pct !== 'number') throw new Error('Неочікувана відповідь');
+    if (P.weight) S.weight = P.weight;
+    S.waist = clamp(r.waist_cm || S.waist, 55, 150); S.neck = clamp(r.neck_cm || S.neck, 26, 52); S.hips = clamp(r.hips_cm || S.hips, 70, 150);
+    S.bfManual = true; S.bf = clamp(r.body_fat_pct, 4, 50); S.muscleBias = (clamp(r.muscle_level || 3, 1, 5) - 3) * 0.045;
+    $('#bfManual').checked = true; renderSliders(); update(); setMode('skin');
+    setAI(out, `Модель оновлено за фото від ${P.date}: жир ≈ ${fmt(S.bf)}%, м'язи ${r.muscle_level}/5.\n${r.note || ''}\nОцінка за фото орієнтовна — заміри сантиметром точніші.`);
+  } catch (e) { setAI(out, aiErr(e), true); }
+}
+async function removePhoto(P, btn) {
+  if (deleteArm !== P.id) { deleteArm = P.id; btn.textContent = 'Точно видалити?'; setTimeout(() => { if (deleteArm === P.id) { deleteArm = null; btn.textContent = 'Видалити «стало»'; } }, 4000); return; }
+  deleteArm = null;
+  try {
+    if (db && uid && !String(P.id).startsWith('local-')) {
+      await db.doc(`data/users/${uid}/body/photos/${P.id}`).delete();
+      if (assets && P.assetId) assets.delete(P.assetId).catch(() => {});
+    } else { photos = photos.filter(p => p.id !== P.id); renderGallery(); }
+  } catch (e) { setAI($('#phAI'), 'Не вдалося видалити: ' + (e.message || e.code), true); }
+}
+
+// ---------- Старт ----------
+function start() {
+  try { restore(JSON.parse(localStorage.getItem('forma3d') || 'null')); } catch (e) {}
+  document.querySelectorAll('#sex button').forEach(x => x.setAttribute('aria-pressed', x.dataset.sex === S.sex));
+  document.querySelectorAll('#modes button').forEach(x => x.setAttribute('aria-pressed', x.dataset.mode === S.mode));
+  $('#bfManual').checked = S.bfManual; $('#protein').checked = S.protein; $('#ghost').checked = S.ghost;
+  renderSliders(); renderForecastSliders(); renderMuscleSliders(); legend(); update(); renderGallery();
+  $('#storeNote').textContent = 'Підключаю сховище…';
+  if (renderer) { size(); requestAnimationFrame(frame); }
+  connect();
+}
+async function connect() {
+  const cl = window.claude;
+  const use = n => (cl && cl.use ? cl.use(n).catch(() => null) : Promise.resolve(null));
+  [sample, db, assets, user] = await Promise.all(['sample', 'db', 'assets', 'user'].map(use));
+  $('#explain').disabled = !sample;
+  try { uid = user ? await user.id() : null; } catch (e) { uid = null; }
+  if (db && uid) {
+    stateDoc = db.doc(`data/users/${uid}/body`);
+    const timer = setTimeout(() => { loaded = true; }, 10000);
+    try { const snap = await stateDoc.get(); if (snap.exists) { restore(snap.data()); start2(); } } catch (e) {}
+    clearTimeout(timer);
+    db.collection(`data/users/${uid}/body/photos`).onSnapshot(snap => {
+      const local = photos.filter(p => String(p.id).startsWith('local-'));
+      photos = snap.docs.map(d => ({id: d.id, ...d.data()})).concat(local); renderGallery();
+    }, () => {});
+  }
+  loaded = true;
+  $('#storeNote').textContent = assets && db && uid
+    ? 'Фото й заміри зберігаються в приватному сховищі цієї сторінки — інші люди їх не бачать. Не діліться посиланням на сторінку, якщо не хочете показувати свої дані.'
+    : 'Сховище недоступне в цьому перегляді: фото житимуть лише до закриття сторінки.';
+}
+function start2() {
+  document.querySelectorAll('#sex button').forEach(x => x.setAttribute('aria-pressed', x.dataset.sex === S.sex));
+  document.querySelectorAll('#modes button').forEach(x => x.setAttribute('aria-pressed', x.dataset.mode === S.mode));
+  $('#bfManual').checked = S.bfManual; $('#protein').checked = S.protein; $('#ghost').checked = S.ghost;
+  renderSliders(); renderForecastSliders(); renderMuscleSliders(); legend(); update();
+}
+start();
+}
+</script>
