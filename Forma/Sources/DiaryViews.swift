@@ -320,6 +320,10 @@ struct AddFoodView: View {
     @State var lookingUp = false
     @State var scanMessage: String? = nil
     @State var lastScannedCode: String? = nil
+    @State var aiResults: [FoodItem] = []
+    @State var aiQuery = ""
+    @State var aiLoading = false
+    @State var aiError: String? = nil
 
     let start: AddFoodStart
     @State var didStart = false
@@ -343,6 +347,7 @@ struct AddFoodView: View {
                 } else {
                     listSection("Знайдено в застосунку", store.searchLocal(query), empty: "Нічого не знайдено локально.")
                     onlineSection
+                    aiSearchSection
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Пошук продукту або страви")
@@ -469,6 +474,57 @@ struct AddFoodView: View {
         } footer: {
             Text("Open Food Facts — відкрита база товарів зі штрихкодами. Дані вносять користувачі, тож перевіряйте значення.")
         }
+    }
+
+    @ViewBuilder
+    private var aiSearchSection: some View {
+        Section {
+            if aiLoading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("ШІ шукає в інтернеті…").foregroundStyle(.secondary)
+                }
+            } else if aiQuery == query.trimmed && !aiQuery.isEmpty && (aiError != nil || !aiResults.isEmpty) {
+                if let aiError {
+                    Text(aiError).font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(aiResults) { item in
+                    NavigationLink(value: AddFoodRoute.amount(item)) {
+                        FoodRow(item: item)
+                    }
+                }
+            } else {
+                Button {
+                    Task { await searchWithAI() }
+                } label: {
+                    Label("Знайти «\(query.trimmed)» через ШІ в інтернеті", systemImage: "sparkle.magnifyingglass")
+                }
+                .disabled(!router.hasAIKey)
+            }
+        } header: {
+            Text("Пошук ШІ в інтернеті")
+        } footer: {
+            Text(router.hasAIKey
+                 ? "Шукають сервери Claude (сайти виробників і магазинів), телефон звертається лише до Anthropic. Кожен пошук трохи коштує з балансу API."
+                 : "Потрібен API-ключ Claude у Профілі.")
+        }
+    }
+
+    private func searchWithAI() async {
+        let q = query.trimmed
+        guard !q.isEmpty else { return }
+        aiLoading = true
+        aiError = nil
+        aiResults = []
+        defer { aiLoading = false }
+        do {
+            let items = try await Claude.searchProductsOnline(q)
+            aiResults = items
+            if items.isEmpty { aiError = "ШІ не знайшов надійних даних. Спробуйте уточнити назву або бренд." }
+        } catch {
+            aiError = error.localizedDescription
+        }
+        aiQuery = q
     }
 
     @ViewBuilder

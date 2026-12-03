@@ -103,6 +103,21 @@ struct ProposedReplacement: Codable, Hashable {
     var reason: String
 }
 
+struct FoundProduct: Codable, Hashable {
+    var name: String
+    var brand: String
+    var kcalPer100g: Double
+    var proteinPer100g: Double
+    var fatPer100g: Double
+    var carbsPer100g: Double
+    var servingGrams: Double
+    var sourceUrl: String
+}
+
+struct ProductReport: Codable {
+    var products: [FoundProduct]
+}
+
 struct AIAlternative: Codable, Hashable {
     var name: String
     var why: String
@@ -276,21 +291,70 @@ enum Claude {
         response["content"] as? [[String: Any]] ?? []
     }
 
+    /// Текст відповіді. Після веб-пошуку відповідь приходить шматками з цитатами — їх склеюємо без розривів;
+    /// частини, розділені викликами інструментів, — через порожній рядок.
     static func text(of blocks: [[String: Any]]) -> String {
-        blocks
-            .filter { ($0["type"] as? String) == "text" }
-            .compactMap { $0["text"] as? String }
-            .joined(separator: "\n\n")
-            .trimmed
+        var result = ""
+        var lastWasText = false
+        for block in blocks {
+            let type = block["type"] as? String ?? ""
+            if type == "text", let piece = block["text"] as? String {
+                if !lastWasText && !result.isEmpty { result += "\n\n" }
+                result += piece
+                lastWasText = true
+            } else if type != "thinking" && type != "redacted_thinking" {
+                lastWasText = false
+            }
+        }
+        return result.trimmed
+    }
+
+    /// Посилання, на які спирається відповідь (цитати з веб-пошуку).
+    static func citedSources(of blocks: [[String: Any]]) -> [(title: String, url: String)] {
+        var seen = Set<String>()
+        var result: [(title: String, url: String)] = []
+        for block in blocks where (block["type"] as? String) == "text" {
+            for citation in block["citations"] as? [[String: Any]] ?? [] {
+                guard let url = citation["url"] as? String, !seen.contains(url) else { continue }
+                seen.insert(url)
+                let title = (citation["title"] as? String)?.trimmed ?? ""
+                result.append((title.isEmpty ? url : title, url))
+            }
+        }
+        return result
+    }
+
+    /// Серверний веб-пошук Claude: шукають сервери Anthropic, телефон звертається лише до api.anthropic.com.
+    static func webSearchTool(maxUses: Int) -> [String: Any] {
+        let type = AIModel.current == .haiku ? "web_search_20250305" : "web_search_20260209"
+        return [
+            "type": type,
+            "name": "web_search",
+            "max_uses": maxUses,
+            "user_location": ["type": "approximate", "country": "UA", "timezone": "Europe/Kyiv"]
+        ]
     }
 
     /// Блоки, які можна повернути моделі в наступному запиті.
-    /// Якщо всередині відповіді спрацював запасний маршрут (блок `fallback`), то до нього лишаємо тільки текст.
+    /// Якщо всередині відповіді спрацював запасний маршрут (блок `fallback`), то до нього лишаємо текст
+    /// і парні блоки серверних інструментів (виклик + результат).
     static func echoable(_ blocks: [[String: Any]]) -> [[String: Any]] {
         guard let boundary = blocks.lastIndex(where: { ($0["type"] as? String) == "fallback" }) else { return blocks }
+        var resultIds = Set<String>()
+        for block in blocks[..<boundary] {
+            let type = block["type"] as? String ?? ""
+            if type.hasSuffix("_tool_result"), let id = block["tool_use_id"] as? String { resultIds.insert(id) }
+        }
+        var keptUses = Set<String>()
         var result: [[String: Any]] = []
         for (index, block) in blocks.enumerated() {
-            if index >= boundary || (block["type"] as? String) == "text" {
+            let type = block["type"] as? String ?? ""
+            if index >= boundary || type == "text" {
+                result.append(block)
+            } else if type == "server_tool_use", let id = block["id"] as? String, resultIds.contains(id) {
+                keptUses.insert(id)
+                result.append(block)
+            } else if type.hasSuffix("_tool_result"), let id = block["tool_use_id"] as? String, keptUses.contains(id) {
                 result.append(block)
             }
         }
@@ -308,7 +372,8 @@ enum Claude {
                         onToolCall: (String, [String: Any]) -> String?) async throws -> String {
         var messages = history
         var texts: [String] = []
-        for _ in 0..<5 {
+        var found: [(title: String, url: String)] = []
+        for _ in 0..<8 {
             let response = try await request(system: system, messages: messages, tools: tools, effort: "medium")
             let stopReason = response["stop_reason"] as? String ?? ""
             if stopReason == "refusal" {
@@ -318,6 +383,15 @@ enum Claude {
             let content = echoable(blocks(response))
             let replyText = text(of: content)
             if !replyText.isEmpty { texts.append(replyText) }
+            for source in citedSources(of: content) where !found.contains(where: { $0.url == source.url }) {
+                found.append(source)
+            }
+
+            // Довгий серверний пошук: продовжуємо той самий хід, нічого не додаючи від користувача.
+            if stopReason == "pause_turn" {
+                messages.append(["role": "assistant", "content": content])
+                continue
+            }
 
             let toolUses = content.filter { ($0["type"] as? String) == "tool_use" }
             guard stopReason == "tool_use", !toolUses.isEmpty else {
@@ -340,7 +414,53 @@ enum Claude {
             messages.append(["role": "assistant", "content": content])
             messages.append(["role": "user", "content": results])
         }
-        return texts.joined(separator: "\n\n")
+        var answer = texts.joined(separator: "\n\n")
+        if !found.isEmpty {
+            let list = found.prefix(5).map { source -> String in
+                let title = source.title.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+                return "• [\(title)](\(source.url))"
+            }
+            answer += "\n\nДжерела:\n" + list.joined(separator: "\n")
+        }
+        return answer
+    }
+
+    // MARK: Пошук продукту в інтернеті
+
+    static func searchProductsOnline(_ query: String) async throws -> [FoodItem] {
+        let reportTool = JSONTools.parse(Prompts.reportProductsToolJSON) as? [String: Any] ?? [:]
+        let tools: [[String: Any]] = [webSearchTool(maxUses: 3), reportTool]
+        var messages: [[String: Any]] = [[
+            "role": "user",
+            "content": "Знайди в інтернеті харчову цінність на 100 г для: «\(query)». Поверни результат через report_products."
+        ]]
+        var lastText = ""
+        for _ in 0..<5 {
+            let response = try await request(system: Prompts.productSearchSystem, messages: messages, tools: tools, effort: "low")
+            let stopReason = response["stop_reason"] as? String ?? ""
+            if stopReason == "refusal" { throw AIError("Запит відхилено системою безпеки.") }
+            let content = echoable(blocks(response))
+            let replyText = text(of: content)
+            if !replyText.isEmpty { lastText = replyText }
+            if let use = content.first(where: { ($0["type"] as? String) == "tool_use" && ($0["name"] as? String) == "report_products" }),
+               let input = use["input"] as? [String: Any],
+               let report = JSONTools.decode(ProductReport.self, from: input) {
+                return report.products.map { product in
+                    FoodItem(name: product.name,
+                             brand: product.brand.trimmed.isEmpty ? nil : product.brand.trimmed,
+                             per100: Nutrients(kcal: product.kcalPer100g, protein: product.proteinPer100g,
+                                               fat: product.fatPer100g, carbs: product.carbsPer100g),
+                             servingGrams: product.servingGrams > 0 ? product.servingGrams : nil,
+                             source: .ai)
+                }
+            }
+            if stopReason == "pause_turn" {
+                messages.append(["role": "assistant", "content": content])
+                continue
+            }
+            break
+        }
+        throw AIError(lastText.isEmpty ? "ШІ не знайшов даних про цей продукт. Спробуйте уточнити назву." : lastText)
     }
 
     // MARK: Оцінка їжі за фото чи описом
@@ -512,6 +632,46 @@ enum Prompts {
     }
     """
 
+    static let productSearchSystem = """
+    Ти шукаєш харчову цінність продуктів в інтернеті за допомогою web_search: сайти виробників, магазинів, Open Food Facts.
+    Знайди 1–4 найбільш відповідні товари. Значення давай на 100 г продукту (якщо на сайті вказано на порцію — перерахуй).
+    Назви пиши українською, бренд — як на упаковці. serving_grams — маса порції або упаковки, 0 якщо невідомо.
+    Обов'язково виклич report_products; якщо нічого надійного не знайшов — виклич його з порожнім списком.
+    """
+
+    static let reportProductsToolJSON = """
+    {
+      "name": "report_products",
+      "description": "Повернути знайдені в інтернеті продукти з харчовою цінністю на 100 г.",
+      "strict": true,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["products"],
+        "properties": {
+          "products": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "brand", "kcal_per_100g", "protein_per_100g", "fat_per_100g", "carbs_per_100g", "serving_grams", "source_url"],
+              "properties": {
+                "name": {"type": "string"},
+                "brand": {"type": "string"},
+                "kcal_per_100g": {"type": "number"},
+                "protein_per_100g": {"type": "number"},
+                "fat_per_100g": {"type": "number"},
+                "carbs_per_100g": {"type": "number"},
+                "serving_grams": {"type": "number"},
+                "source_url": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+
     static let ratingSystem = """
     Ти — нутриціолог. Коротко оціни продукт або страву з погляду здорового харчування.
     score — ціле від 1 до 10. verdict — один короткий підсумок. pros — 1–4 короткі плюси («багато білка», «мало калорій»).
@@ -574,6 +734,7 @@ enum Prompts {
     - replace_exercise — коли користувач просить замінити одну вправу в програмі на іншу (через травму, відсутність тренажера, нудьгу тощо). Підбери схожу вправу на ті самі м'язи; day_name і old_exercise пиши точно як в активній програмі.
     - log_food — коли користувач пише, що щось з'їв, і хоче це записати (або каже «запиши»). Оцінюй вагу й КБЖУ на 100 г реалістично.
     - Коли просять «покращити програму», проаналізуй останні тренування й прогрес, коротко поясни зміни і виклич propose_workout_program з повною оновленою програмою.
+    - web_search — пошук в інтернеті. Використовуй, коли потрібні точні дані про конкретний товар чи бренд (КБЖУ, склад), ціни, актуальні дослідження або щось, чого ти не знаєш напевно. Не шукай, якщо можеш відповісти сам. Посилання на джерела застосунок покаже сам.
     Після виклику інструмента користувач бачить картку з кнопкою підтвердження — не дублюй її вміст, лише коротко прокоментуй.
 
     Правила:

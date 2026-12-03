@@ -87,7 +87,7 @@ final class ChatStore: ObservableObject {
         var cards: [ChatCard] = []
         do {
             let system = Prompts.chatSystem + "\n\n" + store.aiContext()
-            let reply = try await Claude.runChat(system: system, history: apiHistory(), tools: Prompts.chatTools) { name, input in
+            let reply = try await Claude.runChat(system: system, history: apiHistory(), tools: Prompts.chatTools + [Claude.webSearchTool(maxUses: 5)]) { name, input in
                 switch name {
                 case "propose_workout_program":
                     guard let program = JSONTools.decode(ProposedProgram.self, from: input) else {
